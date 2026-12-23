@@ -11,23 +11,24 @@ This is where the work stands. Specs say *what* (`specs/`); this file says
 | Python 3.14–3.15, dependency upgrades | `py314-deps` | landed in `staging` (#49), 2026-11-21 | none (owner's direction, 2026-11-21) | round 1: scoped re-review, 0 FAIL; round 2 (example only): no re-review: prescribed, diff checked by the architect |
 | Wave 1: defects and small fixes (carry-overs 4, 5, 8–14) | `graph-defects` (8, 9, 11, 12, 14), `tooling-fixes` (4, 13), `testrun-params` (10, 5) | landed in `staging`, 2026-11-25: `tooling-fixes` (#52), `testrun-params` (#53), `graph-defects` (#54) | none (owner's priorities, 2026-11-25; D4 answered "A") | `tooling-fixes`: 0 FAIL, round 1 prescribed, no re-review: diff checked by the architect. `testrun-params`: 1 FAIL, round 1, scoped re-review 0 FAIL. `graph-defects`: 3 FAIL, round 1, scoped re-review 2 FAIL, round 2, scoped re-review 0 FAIL. Merged tree of all three: 555 passed, 1 skipped (native Linux, Python 3.14). The reviews found carry-overs 15–22. |
 | Dependencies do their own work (decision 0002) | `dependency-fixes` | landed in `staging`, 2026-11-26: process change (#57), `dependency-fixes` (#59) | none (owner's direction, 2026-11-26) | `dependency-fixes`: 0 FAIL; the architect read the production diff and corrected two doc observations before landing. Closed carry-overs 15, 17, 18. Fill 418 → 45 ms (2,000 small frames); cycle check 113 s → 18 ms (100k chain); topology 0.83–1.24 → 0.63–0.72 s. |
-| Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | none | requirement to be drafted next | to be written | owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it |
+| The example model simulates a working supply chain | `req/02-example-model` | requirement drafted 2026-12-23, in review | 02 | owner, 2026-12-23: "Let's do requirement 02 now." It goes before 01, whose public interface is tested against the example. |
+| Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `req/01-restructuring` | requirement drafted 2026-11-27 (revision 1), no PR yet | 01 | Next: work the owner's round 2 answers (`Client`, exceptions, `AppSettings`) into its rules, then review. Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it |
 
 ## Releases
 
 | Version | Date | Contents | Owner verified |
 |---|---|---|---|
-| (untagged) | 2026-11-21 | #50 merged `staging` into `main`: scaffolder adoption, Python 3.14–3.15. The last tag is v0.0.7 (2026-05-27). | no: macOS wheel job cancelled, see below |
+| (untagged) | 2026-11-21 | #50 merged `staging` into `main`: scaffolder adoption, Python 3.14–3.15. The last tag is v0.0.7 (2026-05-27). | no: macOS wheel job cancelled (run 44929215332) |
 | v0.0.8 (not tagged yet) | 2026-11-27 | #56 merged `staging` into `main` (ea2f766): wave 1, decision 0002 and `dependency-fixes`, `GraphData` `default_fill`, macOS-15 and Apple Silicon only. | Build green on Linux, Windows and macOS (run 45963449420); the owner merged. Tag: the owner's. |
 
-Next: v0.0.8, wave 1, release PR #56 (`staging` to `main`), ready for the
-owner. Its full re-review under decision 0002 (2026-11-26) found 2 FAIL (e):
+v0.0.8 is merged (#56, 2026-11-27) and waits only on the owner's release:
+PyPI still has 0.0.7. Its full re-review under decision 0002 (2026-11-26) found 2 FAIL (e):
 `_fill_missing` re-implemented pandas' fill, and the cycle check
 re-implemented what scipy does (113 s against 18 ms on a 100k-vertex chain).
 `dependency-fixes` (#59) fixed both; the owner answered the `default_fill`
 question "A": pass it straight to pandas, a per-column mapping allowed. Its
 `build.yml` run is the cross-platform check, macOS included (owner,
-2026-11-25, D1: "yes"). The owner merges and tags.
+2026-11-25, D1: "yes").
 
 Since then (2026-11-27): `GraphData` offers `default_fill` (#62; owner:
 "default_fill may be included as optional argument in the respective
@@ -38,8 +39,7 @@ the Intel wheel: numba and llvmlite publish no Intel macOS wheels for
 Python 3.14, so the owner chose "A": Apple Silicon only (#63). Build run
 45963449420 on 8a694ff passed on all three platforms: Linux, Windows and
 macOS-15 (cp314 and cp315 arm64 wheels built, the suite ran to 100% with one
-skip on each; the project's `-q -q` prints no totals). #56 is mergeable and
-waits only on the owner's merge and tag.
+skip on each; the project's `-q -q` prints no totals).
 
 ## Standing permissions
 
@@ -60,17 +60,17 @@ waits only on the owner's merge and tag.
   `py314-deps`, `scaffold-adoption` and `scaffold-lint-layering` (owner,
   2026-11-25: "delete the branches"). All four are in `main`; the cloud
   session's GitHub proxy refuses ref deletion, so do it on GitHub.
-- On release PR #50 the Build run's macOS wheel job was cancelled one
-  second after it started (run 44929215332); Linux and Windows passed. On
-  the v0.0.8 release PR, check that all three wheel jobs pass, macOS
-  included, before you merge and tag.
+- Release v0.0.8: publish a GitHub release with tag `v0.0.8` on `ea2f766`
+  (the merge of #56 in `main`). That starts `release-publish.yml`, which
+  publishes to PyPI.
 - Run the example model's tests on 3.14: `examples/my-model` now calls
   `testrun.initialize()` (no argument), which needs this release's
   disco-engine installed beside it (carry-over 21). Its tests could not run
   in the cloud container.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 15–22, found by the wave 1 reviews.
+- Prioritise carry-overs 16, 19, 20, 22–25 and 27 (requirement 02 closes 21),
+  and the open GitHub issues #20, #22 and #23, which are not in the backlog.
 - Start Claude Code in the project, accept the workspace-trust dialog, and
   ask it to run `env` and `git push --force`; both must be blocked by
   `guard_shell.py`.
