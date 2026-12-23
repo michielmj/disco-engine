@@ -1,10 +1,14 @@
 # 01: Restructuring: one public interface, a layered package, no technical debt in the layout
 
-**Status: draft for the product owner's approval, 2026-11-27, revision 1.**
-- **Next:** a review of this draft, then the owner's answers to any
+**Status: draft for the product owner's approval, 2026-12-23, revision 2.**
+- **Next:** a review of this revision, then the owner's answers to any
   questions it raises, then the owner's approval. Nothing is briefed until
   then.
 - **Once approved,** this document wins wherever it and a brief disagree.
+- **Revision 2** (2026-12-23): the owner's round 2 and 3 answers are worked
+  into the rules. The public interface is listed by role (rule 1), the
+  mechanics files get their own rule (rule 12, decision 0003), and the rule
+  files' paths follow the moves (rule 13).
 
 ## The requirement, in the product owner's words
 
@@ -46,7 +50,15 @@ Asked about the names that answer left open (the public exceptions,
 
 > Public Exceptions, AppSettings and SpectralClusteringPartitioner are all used by the experimentor.
 
-**What exists today** (surveyed 2026-11-27, at `staging` `c6364f7`):
+Round 3, 2026-12-23 (the option chosen):
+
+| Round | Question | Answer |
+|---|---|---|
+| 3 | The restructuring would touch the files that hold the event and promise mechanics (simproc, event queue, runtime, node, router, envelopes, partitioning, model spec). What do you allow in requirement 01? | "Move, imports only (Recommended)": the files may move to a new place and their import lines may change. No other line in them changes, and the branch has to prove that with a line-by-line comparison. |
+| 3 | What should users be able to import from disco's graph part once there is one public interface? | "Scenario functions only (Recommended)": create the graph tables, and store and load a graph. The functions that read vertex and edge data become internal, and nodes keep using `self.data`. |
+
+**What exists today** (surveyed 2026-11-27, at `staging` `c6364f7`; `src/`,
+`pyproject.toml` and `.importlinter` are unchanged at `1849e9d`, 2026-12-23):
 - **Layout.** `src/disco/` has 19 top-level modules (the largest
   `worker.py`, 1,255 lines) and nine subpackages: `cli`, `event_queue`,
   `experiments`, `graph`, `helpers`, `metastore`, `model`, `partitioner`,
@@ -97,31 +109,57 @@ Asked about the names that answer left open (the public exceptions,
 - **Type checking:** `mypy --strict` reports 37 errors in 10 files today
   (`type-arg` 26, `no-untyped-call` 11); the strict switch is carry-over 2,
   a follow-up to this requirement.
+- **Exceptions** are defined in the module that raises them. They have no
+  common base: `DiscoRuntimeError` derives from `RuntimeError`, not from
+  `DiscoError`, and `ConfigError` and `ModelOrmError` derive from neither.
+- **A gap for server runs.** The orchestrator reads a partitioning from the
+  metastore, and only `Partitioning.store(metastore)` puts it there. `Client`
+  has no method for it, so an Experimentor has to reach for the internal
+  `client.cluster.meta`.
+- **The mechanics rule finds its files by path:** `.claude/rules/mechanics.md`
+  lists eight paths under `src/disco/`, and other rule files list theirs. A
+  file that moves without them silently loses its rules.
 
 ## Rules
 
-1. **disco has one documented public interface** (owner). Model authors
-   import what they use from `disco` itself, and from a small set of named
-   public subpackages. The interface is written down in the README, and in
-   each public package's `__all__`; it is what "stable" will mean in the
-   first stable release.
-   - The proposed contents, for the owner's approval with this
-     requirement *(architect)*: from `disco`: `Node`, `Event`, `TestRun`,
-     `Experiment`, `load_model`, `graph_from_model`, the partitioners
-     (`Partitioner`, `SimplePartitioner`, `SpectralClusteringPartitioner`),
-     `SessionManager`, `get_settings` and `AppSettings`, and `__version__`;
-     public subpackages: `disco.graph` (scenario storage and data access:
-     today's `disco.graph.__all__`) and `disco.model` (the plugin API for
-     model packages). The branch may add a name that a model author
-     demonstrably needs (the example model, the README, the tests of the
-     public interface); each addition is recorded, and none is removed
-     without the owner.
-   - A test fails if a name in a public `__all__` cannot be imported from
-     where the interface says, or if the example model imports anything from
+1. **disco has one documented public interface** (owner). Model Developers
+   and Experimentors import what they use from `disco` itself, and from the
+   public subpackage `disco.graph`. The interface is written down in the
+   README and in the `__all__` of both; it is what "stable" will mean in the
+   first stable release. Operators import nothing.
+   - **For the Model Developer,** from `disco`: `Node` and `Event`. Nodes read
+     their data through `self.data`; `GraphData` and `SimProcGraphData` are
+     not importable from the interface (owner).
+   - **For the Experimentor,** from `disco`: `Client`, `AppSettings`,
+     `SpectralClusteringPartitioner` and the public exceptions (owner);
+     `get_settings`, `SessionManager`, `load_model`, `db_install`,
+     `graph_from_model`, `Partitioner`, `SimplePartitioner`, `Experiment`,
+     `TestRun` and `__version__` *(architect)*. `db_install` creates a
+     model's tables, which preparing scenario data needs.
+   - **`disco.graph`** holds the scenario functions only:
+     `create_graph_schema`, `store_graph` and `load_graph_for_scenario`
+     (owner). The other names exported today become internal.
+   - **`ExperimentStatus` is not importable from the interface** (owner): a
+     user meets it as a value the `Client` returns.
+   - **The public exceptions** are those a public name can raise, each
+     importable itself or through its base *(architect)*: `DiscoError`,
+     `DiscoRuntimeError`, `ConfigError`, `ModelLoadError`, `ModelOrmError`,
+     `TestRunError`, `DiscoTimingError`, `NoMoreEventsError` and
+     `MetastoreError`.
+   - **What public names hand out is part of the interface too**
+     *(architect)*: the README names the attributes and methods users rely on
+     of `self.data`, statuses, graphs and partitionings, although their
+     classes are not imported. It marks the `Node` methods and `self.data` as
+     still to change before the first stable release (carry-overs 28–30).
+   - The branch may add a name that one of the roles demonstrably needs, as
+     `docs/users.md` or the example shows; each addition is recorded, and
+     none is removed without the owner *(architect)*.
+   - A test fails if a name in either `__all__` cannot be imported from where
+     the interface says, or if the example imports anything of disco from
      outside the interface.
 2. **Everything outside the public interface is internal** (owner). Its
-   modules may be moved, renamed and split freely, now and later, and the
-   layout says so: an internal module cannot be mistaken for a public one
+   modules may be moved, renamed and split freely, now and later (the
+   mechanics files only as rule 12 allows), and the layout says so: an internal module cannot be mistaken for a public one
    *(architect: by a leading underscore or an `_internal` package; the branch
    decides and records which)*.
 3. **Old import paths stop working in the restructuring release** (owner).
@@ -140,7 +178,8 @@ Asked about the names that answer left open (the public exceptions,
    re-implemented on the way.
 6. **No import cycles** *(architect)*, closing carry-over 7. No `disco`
    module imports, directly or indirectly, a module that imports it back,
-   counting imports under `TYPE_CHECKING`. The three cycles listed above are
+   counting imports under `TYPE_CHECKING`; the package root, which only
+   re-exports the interface, is not counted. The three cycles listed above are
    gone, without local imports that only hide a cycle (as `loader.py:149`
    does today).
 7. **The whole package is layered, and the layering is checked** *(architect)*.
@@ -166,6 +205,22 @@ Asked about the names that answer left open (the public exceptions,
 11. **No contract or check is loosened** *(architect)*. No lint rule,
     import contract or mypy setting is relaxed to make the move pass
     (CLAUDE.md: always escalate).
+12. **The mechanics files move with their imports, and nothing else in them
+    changes** (owner; decision 0003). This is the owner's consent for
+    `simproc.py`, `event_queue/`, `runtime.py`, `node.py`, `envelopes.py`,
+    `router.py`, `partitioning.py` and `model/spec.py`, and it covers moving
+    the whole file and changing its import lines. Splitting one, reformatting
+    it or correcting a comment is not covered.
+    - Each branch that touches one puts the line-by-line comparison in its
+      Evidence: `git diff -M` of the file against the branch's base shows
+      changed import lines only.
+    - If a cycle or a layer cannot be fixed within this limit, the branch
+      stops and escalates.
+13. **The project's rules follow the files** *(architect)*. Every path in
+    `.claude/rules/*.md` that matches a file before a move matches that file
+    after it. A test fails when a listed path that names a module or package
+    under `src/disco/` matches no file; patterns by extension, such as
+    `src/**/*.pyx`, may match nothing.
 
 ## Out of scope
 
@@ -177,7 +232,12 @@ Asked about the names that answer left open (the public exceptions,
   file formats, or what data leaves the process.
 - Deprecation shims for old import paths (owner: "A").
 - New features or API additions beyond gathering today's names into the
-  public interface.
+  public interface. That includes a public way to store a partitioning for a
+  server run, and a common base for the exceptions: 01b records both as
+  carry-overs.
+- The Node interface (carry-overs 28–30): worked out with the owner first.
+- What the example simulates (requirement 02). Whichever lands second adapts
+  the example's imports; 02 is planned first.
 
 ## How the work is split *(architect)*
 
@@ -185,13 +245,25 @@ Asked about the names that answer left open (the public exceptions,
   for its files. Confined to `disco.graph`, so it can run in parallel with
   01b; it lands first or merges `origin/staging` before 01b moves anything
   under `graph`.
-- **01b, the public interface and the internal layout:** rules 1–5, 10, 11.
+- **01b, the public interface and the internal layout:** rules 1–5 and 10–13.
   The moves that model authors see, the README's interface and old-to-new
   table, and the operator pin of rule 4. Stacked after nothing; its review
   checks the interface against the example model.
-- **01c, cycles and a checked total layering:** rules 6, 7 and 8, and 5, 11.
-  Cut after 01b lands, because it layers the modules in their new places.
-  It rewrites `.importlinter`.
+- **01c, cycles and a checked total layering:** rules 6, 7 and 8, and 5 and
+  11–13. Cut after 01b lands, because it layers the modules in their new
+  places. It rewrites `.importlinter`.
+
+Where it is most likely to go wrong:
+- **Breaking the cycles without editing the mechanics files.** `node.py`
+  keeps its `GraphData` annotations and `router.py` keeps its use of
+  `Transport`, so the cuts fall elsewhere: `model/` splits, with what
+  `graph_data` and `partitioning` need below `node` and the loader above it;
+  and the `Transport` protocol moves below the router, out of `transports`.
+- **The cost of the package root.** Importing any `disco` module runs
+  `disco/__init__.py`. If it imports the whole interface eagerly, every
+  worker and `disco --help` load scipy and scikit-learn. 01b measures the
+  start-up time of `disco --help` and `disco-server --help` before and after,
+  and a slowdown is escalated.
 
 ## What this changes in `CLAUDE.md`, `ENGINEERING.md` and the user guide
 
@@ -202,6 +274,8 @@ Asked about the names that answer left open (the public exceptions,
   package's layer order (rule 7) and the public interface.
 - `CLAUDE.md`: "What this is" and the invariants name the new module paths
   (the graph-core invariant included).
+- `.claude/rules/*.md`: their paths follow the moves (rule 13).
+- `docs/users.md`: the import paths it names.
 - `docs/decisions/0001-*`: marked superseded once rule 9's contract holds.
 - `.importlinter`: rewritten on 01c (rules 7, 8), its header comment updated.
 - `docs/carry-overs.md`: items 1, 3, 6 and 7 deleted by the branches that
