@@ -149,3 +149,56 @@ other arguments. Do that.
 - The branch is pushed, with a Surfaced decisions commit whose Evidence
   lines give the test counts, each mutation and its result, and what using
   it showed.
+
+## Round 1 (2026-12-23): oldest first is not tested, and the results reader repeats the logger's work
+
+The review of `fc68690` found 2 FAIL. The model itself is correct on every
+rule it checked, also with a location cut into 2, 3 and 12 instances. No
+re-review follows: the architect checks the diff and the Evidence.
+
+1. **Rule 3, "first come, first served", needs a test.**
+
+   <finding>
+   `examples/my-model/tests/test_my_model.py:131`, FAIL (c): no test enforces
+   rule 3's "first come, first served" (owner).
+   `test_stock_and_shortage_period_by_period` only pins the order within one
+   period. Mutation: serve the newest period first, keeping the fixed order
+   within a period. All 8 tests run passed; the demo results change.
+   </finding>
+
+   Remedy, described: a scenario worked out by hand in which old and new
+   orders compete for too little stock over more than one period, with the
+   point's own customers and an ordering point both open. Constant demand
+   cannot show this: every period then brings the same orders, and a receipt
+   serves the same mix whichever period goes first. Demand has to differ
+   between periods, for example by giving the model a fixed series per period
+   in place of the sampled one. Show the test failing with the reviewer's
+   mutation, and say in the existing test's docstring what it does pin.
+
+2. **Read the results with disco-data-logger's `Collector`** (decision 0002).
+
+   <finding>
+   `examples/my-model/src/my_model_pkg/run.py:82-99`, FAIL (e): `read_records`
+   does the work of disco-data-logger's `Collector`. It opens the
+   `streams/*.json` files, joins labels to records by hand, and builds one
+   DataFrame per record in a Python loop. `Collector.collect(writer,
+   columns=["measure"])` does the label join and returns Arrow batches. On the
+   demo (60,000 rows) both gave equal frames: 0.344 s against 0.053 s.
+   </finding>
+
+   Remedy, prescribed: `read_records` calls `Collector([results_dir])
+   .collect(writer, columns=["measure"])` with a small writer that keeps the
+   batches, and turns them into the same frame with pandas. Take the shortest
+   version a newcomer can read. Do not import `pyarrow` in the example: that
+   would be a new dependency to declare, and a batch has `to_pandas()`. The
+   Evidence shows that the old and the new reader give equal frames on the
+   demo, and that the printed table is unchanged.
+
+3. **Say in the README that supply links must not form a cycle.** The review
+   could not settle what happens then: its probe did not finish in 180 s. Run
+   one small scenario with a cycle under a hard limit (`timeout 60`), report
+   what you see, and add the expectation to the README's list. No check in
+   the model.
+
+The other observations need nothing on this branch. The line in `CLAUDE.md`
+and the run-tests skill waits for the owner; leave both files alone.
