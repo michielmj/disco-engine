@@ -34,6 +34,7 @@ And, after reading the summary of the first draft:
 | 1 | Which stocking points in the example should sell to customers? In the demo data all 900 have a demand distribution: the local (L), regional (R) and G points alike. Today that demand never takes anything from stock. | "All with demand data (Recommended)": every point whose data has a demand distribution serves its own customers as well as the points it supplies; leaving the distribution empty switches customers off for a point. |
 | 1 | What should happen in the example when a customer asks for more than is in stock? | "Customer waits (Recommended)": the shortage stays open and is delivered from the next receipt, first come, first served. |
 | 1 | How should a model author get the example's demo scenario? | "Small script (Recommended)": a readable script in the example creates a similar scenario in a new database; the database file leaves git; the exact figures of today's scenario are not kept. |
+| 2 | Are loops where each step handles a whole vector still allowed (over received events, orders served, target nodes, distinct lead times and distinct distributions)? | "Confirmed, loops over whole vectors are fine" |
 
 **What exists today** (surveyed 2026-12-23, at `staging` `1849e9d`). The
 measurements were taken on `512f9dd`, Python 3.15.2. The example's
@@ -138,8 +139,8 @@ echelon and location.
      and in the sampling *(architect)*.
    - A loop whose every step handles a whole vector is allowed: over received
      events, orders served from the order book, target nodes, distinct lead
-     times and distinct distributions *(architect's reading, for the owner to
-     confirm with this requirement)*.
+     times and distinct distributions (owner: "Confirmed, loops over whole
+     vectors are fine").
    - The test counts, and does not time: with ten times the points at the
      same locations, and the same events, the model's own code executes
      exactly the same number of Python instructions (`sys.monitoring`)
