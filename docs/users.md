@@ -104,14 +104,16 @@ to the epoch the production handler runs at.
 ### Experimentor
 
 Installs the model, prepares the scenario data, and runs the simulation,
-from Python scripts and notebooks. The steps, as
-`examples/my-model/tests/test_my_model.py` takes them:
+from Python scripts and notebooks. The steps, as the
+[example's README](../examples/my-model/README.md) and its
+`my_model_pkg/run.py` take them:
 
 1. settings (`get_settings`) and a database session (`SessionManager`);
 2. the model (`load_model`);
 3. the scenario's data in the model's tables (loaded by the Experimentor's
-   own means: outside disco), then the graph built from it
-   (`graph_from_model`) and stored (`store_graph`);
+   own means: outside disco; the example does it in `my_model_pkg/scenario.py`),
+   then the graph built from it (`graph_from_model`) and stored
+   (`store_graph`);
 4. a partitioning (`SimplePartitioner` or `SpectralClusteringPartitioner`);
 5. an `Experiment`: duration, scenario, allowed partitionings, params,
    replications and seeds;

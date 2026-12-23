@@ -17,6 +17,8 @@ independent **NodeRuntimes** that exchange **events** and **promises** over plug
 
 ## Overview
 
+To see a model at work, run the [example model](examples/my-model/README.md): a supply chain.
+
 At a high level, a Disco simulation is:
 
 - a **Layered Graph** (scenario) that defines structure and data access,
