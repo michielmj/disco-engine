@@ -1,62 +1,44 @@
+"""Sample customer demand, one vectorised draw per distribution."""
+
 import numpy as np
 import pandas as pd
-from graphblas import Vector, op
 from numpy.random import Generator
-from scipy.stats import distributions as scipy_dists
+from scipy import stats
 
 
-def sample_dists(
-    rng: Generator,
-    dists: list[tuple[any, np.ndarray]],  # distribution, indices
-    sample_indices: np.ndarray,
-    num_vertices: int,
-    round_values: bool = False,
-    lower: float = -float("inf"),
-    upper: float = float("inf"),
-) -> Vector:
-    sample = Vector.from_coo(
-        indices=sample_indices,
-        values=np.zeros_like(sample_indices, dtype=np.dtypes.Float64DType),
-        size=num_vertices,
-    )
-
-    for dist, indices, params in dists:
-        if sample_indices is None:
-            needed = indices
-            ixs = np.arange(indices.shape[0])
-        else:
-            needed = np.intersect1d(indices, sample_indices)
-            ixs = np.searchsorted(indices, needed)
-
-        if needed.shape[0] != 0:
-            needed_params = params[:, ixs]
-
-            values = dist.rvs(*needed_params, random_state=rng)
-            values = np.asarray(values)
-            if values.ndim == 0:
-                values = np.asarray([values])
-
-            if round_values:
-                values = np.round(values)
-
-            values[values < lower] = lower
-            values[values > upper] = upper
-
-            sample(op.plus) << Vector.from_coo(indices=needed, values=values, size=num_vertices)
-
-    return sample.select("!=", 0).new()
+class UnknownDistributionError(ValueError):
+    """A scenario names something that is not a continuous scipy distribution."""
 
 
-def get_dists(data: pd.DataFrame, dists_column: str, params_column: str):
-    dists = []
+# A distribution, the positions of the points that use it, and their location and scale.
+Distribution = tuple[stats.rv_continuous, np.ndarray, np.ndarray, np.ndarray]
 
-    for dist_name, dist_data in data.groupby(dists_column)[[dists_column, params_column]]:
-        try:
-            dist = getattr(scipy_dists, str(dist_name))
-        except AttributeError:
-            continue
 
-        params = np.stack(dist_data[params_column].array).T
-        dists.append((dist, dist_data.index.array, params))
+def get_distributions(data: pd.DataFrame) -> list[Distribution]:
+    """
+    Group the points by distribution name (columns ``dem_dist``, ``dem_loc`` and
+    ``dem_scale``). A point without a name is in no group: it has no customers.
+    """
+    positions = pd.Series(np.arange(len(data)), index=data.index)
+    distributions = []
+    for name, group in data.groupby("dem_dist"):
+        dist = getattr(stats, str(name), None)
+        if not isinstance(dist, stats.rv_continuous):
+            raise UnknownDistributionError(f"{name!r} is not a continuous scipy distribution")
+        distributions.append(
+            (
+                dist,
+                positions.loc[group.index].to_numpy(),
+                group["dem_loc"].to_numpy(dtype=float),
+                group["dem_scale"].to_numpy(dtype=float),
+            )
+        )
+    return distributions
 
-    return dists
+
+def sample_demand(rng: Generator, distributions: list[Distribution], num_points: int) -> np.ndarray:
+    """Draw one period's demand for every point. Demand is never negative."""
+    demand = np.zeros(num_points)
+    for dist, positions, loc, scale in distributions:
+        demand[positions] = dist.rvs(loc=loc, scale=scale, size=positions.size, random_state=rng)
+    return np.maximum(demand, 0.0)

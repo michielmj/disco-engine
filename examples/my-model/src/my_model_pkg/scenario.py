@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.engine import Engine
 
-from disco.config import get_settings
+from disco.config import AppSettings, get_settings
 from disco.database import SessionManager, df_to_table
 from disco.graph import create_graph_schema, store_graph
 from disco.graph_factory import graph_from_model
@@ -119,14 +119,19 @@ def write_scenario(
         store_graph(session, graph, replace=True)
 
 
-def main() -> None:
-    # Without a config file disco falls back to its default database, so check first.
+def load_settings() -> AppSettings:
+    """The settings in ``config.toml``, or stop: never fall back to a default database."""
+    # Without a config file disco would use its default database, so check first.
     if not CONFIG_FILE.is_file():
         sys.exit(
             f"No {CONFIG_FILE} in {Path.cwd()}. Run this from the example's folder "
             "(examples/my-model). Nothing was written."
         )
-    settings = get_settings(config_file=CONFIG_FILE)
+    return get_settings(config_file=CONFIG_FILE)
+
+
+def main() -> None:
+    settings = load_settings()
     session_manager = SessionManager.from_settings(settings.database)
     model = load_model(plugin="my-model")
 
