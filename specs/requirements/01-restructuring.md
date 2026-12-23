@@ -1,14 +1,18 @@
 # 01: Restructuring: one public interface, a layered package, no technical debt in the layout
 
-**Status: draft for the product owner's approval, 2026-12-23, revision 2.**
-- **Next:** a review of this revision, then the owner's answers to any
-  questions it raises, then the owner's approval. Nothing is briefed until
-  then.
+**Status: draft for the product owner's approval, 2026-12-23, revision 3.**
+- **Next:** a scoped review of this revision, then the owner's approval.
+  Nothing is briefed until then.
 - **Once approved,** this document wins wherever it and a brief disagree.
 - **Revision 2** (2026-12-23): the owner's round 2 and 3 answers are worked
   into the rules. The public interface is listed by role (rule 1), the
   mechanics files get their own rule (rule 12, decision 0003), and the rule
   files' paths follow the moves (rule 13).
+- **Revision 3** (2026-12-23), after review round 2 ("ready after fixes", 7
+  blocking points) and the owner's round 4 answers: the layout is decided
+  (rule 2), upgrades start clean (rule 4), location lines in the mechanics
+  files may change (rule 12), and the work is split into five branches so
+  that each file moves once.
 
 ## The requirement, in the product owner's words
 
@@ -57,6 +61,15 @@ Round 3, 2026-12-23 (the option chosen):
 | 3 | The restructuring would touch the files that hold the event and promise mechanics (simproc, event queue, runtime, node, router, envelopes, partitioning, model spec). What do you allow in requirement 01? | "Move, imports only (Recommended)": the files may move to a new place and their import lines may change. No other line in them changes, and the branch has to prove that with a line-by-line comparison. |
 | 3 | What should users be able to import from disco's graph part once there is one public interface? | "Scenario functions only (Recommended)": create the graph tables, and store and load a graph. The functions that read vertex and edge data become internal, and nodes keep using `self.data`. |
 
+Round 4, 2026-12-23, after review round 2 (the option chosen):
+
+| Round | Question | Answer |
+|---|---|---|
+| 4 | Some mechanics files also contain lines that state their own location: the install folder in the event queue's build file, and a path comment at the top of `partitioning.py` and `model/spec.py`. May those lines change too when the files move? | "Yes, location lines only (Recommended)": import lines and lines that only state the file's own location may change. Nothing else may, and the line-by-line comparison still has to prove it. |
+| 4 | After the restructuring, old and new versions can't read each other's stored state in ZooKeeper. What may the upgrade ask of operators? | "Stop and start clean (Recommended)": operators stop the whole cluster, clear disco's state in ZooKeeper and start the new version. The release notes give the steps. |
+| 4 | Each log line shows the name of the disco module that wrote it, and those names change when modules move. Is this one acceptable? | "Acceptable, note it (Recommended)": log lines show the new module names, and the release notes say so. |
+| 4 | An Experimentor who wants a run on the server has to store the partitioning first, and disco has no public function for that. When should this be solved? | "Right after 01 (Recommended)": a small requirement of its own directly after the restructuring. Until then the README documents the workaround. |
+
 **What exists today** (surveyed 2026-11-27, at `staging` `c6364f7`; `src/`,
 `pyproject.toml` and `.importlinter` are unchanged at `1849e9d`, 2026-12-23):
 - **Layout.** `src/disco/` has 19 top-level modules (the largest
@@ -84,6 +97,10 @@ Round 3, 2026-12-23 (the option chosen):
     between modules.
   - `transports.grpc_ingress` → `worker` (`grpc_ingress.py:30-31`, under
     `TYPE_CHECKING`) → `transports.grpc_ingress` (`worker.py:30`).
+  - `partitioning` → `model` (`partitioning.py:15`) is a second path into the
+    first cycle. `graph_data` and `partitioning` name `Model` itself in their
+    annotations, and `Model` names `Node` and `NodeRuntimeLike`
+    (`model/loader.py:37,46`).
   - Only the control plane has a total order today: the `layers` contract
     `cli > server > orchestrator | worker > cluster > metastore`.
 - **Layering contracts** (carry-over 6): `.importlinter` has 8 contracts,
@@ -116,6 +133,13 @@ Round 3, 2026-12-23 (the option chosen):
   metastore, and only `Partitioning.store(metastore)` puts it there. `Client`
   has no method for it, so an Experimentor has to reach for the internal
   `client.cluster.meta`.
+- **Stored state names modules.** The metastore pickles by default
+  (`metastore/store.py:97-98`), and a pickle names its class's module.
+  `WorkerState`, `DesiredWorkerState` and `LeaderRecord` are stored that way;
+  experiments are stored as dicts.
+- **The commands start light.** Importing `disco.__main__` or
+  `disco.cli.server` loads none of graphblas, scipy, scikit-learn, pandas,
+  SQLAlchemy, grpc or kazoo (measured 2026-12-23).
 - **The mechanics rule finds its files by path:** `.claude/rules/mechanics.md`
   lists eight paths under `src/disco/`, and other rule files list theirs. A
   file that moves without them silently loses its rules.
@@ -127,99 +151,129 @@ Round 3, 2026-12-23 (the option chosen):
    public subpackage `disco.graph`. The interface is written down in the
    README and in the `__all__` of both; it is what "stable" will mean in the
    first stable release. Operators import nothing.
-   - **For the Model Developer,** from `disco`: `Node` and `Event`. Nodes read
-     their data through `self.data`; `GraphData` and `SimProcGraphData` are
-     not importable from the interface (owner).
+   - **For the Model Developer,** from `disco`: `Node` and `Event`, and
+     `TestRun` with what it needs from the list below for local runs. Nodes
+     read their data through `self.data`; `GraphData` and `SimProcGraphData`
+     are not importable from the interface (owner).
    - **For the Experimentor,** from `disco`: `Client`, `AppSettings`,
      `SpectralClusteringPartitioner` and the public exceptions (owner);
      `get_settings`, `SessionManager`, `load_model`, `db_install`,
-     `graph_from_model`, `Partitioner`, `SimplePartitioner`, `Experiment`,
-     `TestRun` and `__version__` *(architect)*. `db_install` creates a
-     model's tables, which preparing scenario data needs.
+     `graph_from_model`, `SimplePartitioner`, `Experiment`, `TestRun` and
+     `__version__` *(architect)*. `db_install` creates a model's tables,
+     which preparing scenario data needs.
    - **`disco.graph`** holds the scenario functions only:
      `create_graph_schema`, `store_graph` and `load_graph_for_scenario`
      (owner). The other names exported today become internal.
    - **`ExperimentStatus` is not importable from the interface** (owner): a
      user meets it as a value the `Client` returns.
-   - **The public exceptions** are those a public name can raise, each
-     importable itself or through its base *(architect)*: `DiscoError`,
-     `DiscoRuntimeError`, `ConfigError`, `ModelLoadError`, `ModelOrmError`,
-     `TestRunError`, `DiscoTimingError`, `NoMoreEventsError` and
-     `MetastoreError`.
+   - **The public exceptions** *(architect)* are every disco exception a
+     public name can raise: `DiscoError`, `DiscoRuntimeError`, `ConfigError`,
+     `ModelLoadError`, `ModelOrmError`, `TestRunError`, `DiscoTimingError`,
+     `NoMoreEventsError` and `MetastoreError`. More specific ones
+     (`ModelOrmLoadError`, `MetastoreConflictError` and the like) are caught
+     through these. `WorkerError` and `RouterError` stay internal. The README
+     also says which exceptions that are not disco's a user can meet, such as
+     pydantic's on an invalid `model.yml` and `KeyError` from `Client.submit`.
    - **What public names hand out is part of the interface too**
      *(architect)*: the README names the attributes and methods users rely on
-     of `self.data`, statuses, graphs and partitionings, although their
-     classes are not imported. It marks the `Node` methods and `self.data` as
-     still to change before the first stable release (carry-overs 28–30).
+     of `self.data`, statuses, graphs, partitionings and `SessionManager`
+     (its `engine`), although most of their classes are not imported. It
+     marks the `Node` methods and `self.data` as still to change before the
+     first stable release (carry-overs 28–30).
    - The branch may add a name that one of the roles demonstrably needs, as
      `docs/users.md` or the example shows; each addition is recorded, and
      none is removed without the owner *(architect)*.
-   - A test fails if a name in either `__all__` cannot be imported from where
-     the interface says, or if the example imports anything of disco from
-     outside the interface.
+   - **Importing `disco` stays light** *(architect)*. The names are loaded
+     when they are first used, so the commands start as fast as today. A test
+     fails when importing `disco.__main__` or `disco-server`'s entry point
+     loads graphblas, scipy, scikit-learn, pandas, SQLAlchemy, grpc or kazoo.
+   - Tests pin the exact contents of both `__all__`, import every name from
+     where the interface says, and fail if the example imports anything of
+     disco from outside the interface.
 2. **Everything outside the public interface is internal** (owner). Its
    modules may be moved, renamed and split freely, now and later (the
-   mechanics files only as rule 12 allows), and the layout says so: an internal module cannot be mistaken for a public one
-   *(architect: by a leading underscore or an `_internal` package; the branch
-   decides and records which)*.
+   mechanics files only as rule 12 allows), and the layout says so: they live
+   in one package, `disco._internal` *(architect)*. Beside it are only
+   `disco/__init__.py`, `disco/graph/__init__.py` (both only export names),
+   `disco/__main__.py` and the generated `disco/_version.py`. A test fails
+   when `disco` contains any other module.
 3. **Old import paths stop working in the restructuring release** (owner).
    No compatibility shims or deprecation warnings. The README gets a table
    from every import path the example model, the README and `ENGINEERING.md`
-   used before to its replacement.
-4. **Operators see no change** (owner). The console scripts `disco` and
-   `disco-server` keep their names, arguments and behaviour; every
-   `config.toml` key and environment variable name `disco.config` reads
-   today is read the same way after. A test pins the settings' keys and
-   environment names against today's, so a rename fails it.
+   used before to its replacement. A test shows that each old path in that
+   table fails to import, the names dropped from `disco.graph` included.
+4. **Operators see no change, with two exceptions they are told about**
+   (owner). The console scripts `disco` and `disco-server` keep their names,
+   options and behaviour; every `config.toml` key and environment variable
+   name `disco.config` reads today is read the same way after. Tests pin the
+   settings' keys, the environment names and both commands' options against
+   today's. The exceptions, both in the release notes:
+   - Log lines show the new module names.
+   - An upgrade starts clean: stop the whole cluster, clear disco's state in
+     ZooKeeper, start the new version. The notes give the exact steps, and
+     say what is lost with that state (experiments and stored partitionings
+     included). The steps have been carried out once on a local ZooKeeper.
 5. **No behaviour changes** *(architect)*. The restructuring moves code; it
    does not change what any function does. The whole suite passes with test
-   changes limited to import paths, plus tests for the new rules; a test
-   whose assertions change is a finding. Decision 0002 applies: nothing is
-   re-implemented on the way.
-6. **No import cycles** *(architect)*, closing carry-over 7. No `disco`
-   module imports, directly or indirectly, a module that imports it back,
-   counting imports under `TYPE_CHECKING`; the package root, which only
-   re-exports the interface, is not counted. The three cycles listed above are
-   gone, without local imports that only hide a cycle (as `loader.py:149`
-   does today).
+   changes limited to import paths, plus tests for the new rules. Where rule 9
+   moves the persistence of graph masks out of `GraphMask`, the tests that
+   call it call its new place. A test whose assertions change is a finding.
+   Decision 0002 applies: nothing is re-implemented on the way.
+6. **No import cycles** *(architect)*, closing carry-over 7. There is no
+   cycle between modules, nor between sibling packages at any level, counting
+   imports under `TYPE_CHECKING`. The package root, which only exports the
+   interface, is not counted. The cycles listed above are gone, without local
+   imports that only hide one (as `loader.py:149` does today), and an
+   import-linter contract (`acyclic_siblings`) keeps it so.
 7. **The whole package is layered, and the layering is checked** *(architect)*.
-   Every top-level module and subpackage sits in one order, from the entry
-   points down to the bases, checked by an import-linter `layers` contract
-   (or contracts) in CI; the order is recorded in `ENGINEERING.md`.
+   Every module and subpackage directly under `disco._internal` sits in one
+   order, from the entry points down to the bases, checked by an
+   import-linter `layers` contract in CI; the order is recorded in
+   `ENGINEERING.md`. Modules that share a layer are independent of each other
+   (`|`, never `:`).
 8. **A new module is covered without editing the contracts** *(architect)*,
-   closing carry-over 6. Every contract applies to a module added anywhere
-   under `disco` without anyone listing it. A test, or the contracts' own
-   design, fails when a module exists that no contract covers.
+   closing carry-over 6. The `layers` contract is `exhaustive`, so a module
+   that has no place in the order fails it. Who may import grpc, kazoo and
+   pydantic-settings is stated by naming the modules that may, not those that
+   may not. Contracts about one package, such as rule 9's, keep naming it.
+   Every import that a contract forbids today is still forbidden after; the
+   Evidence shows that, contract by contract.
 9. **The graph core is database-agnostic, enforced directly** *(architect)*,
-   closing carry-over 3. Nothing `disco.graph.core` imports, directly or
-   indirectly, imports SQLAlchemy: graph masks keep their vector logic in
-   the core and their persistence beside the other database code. The
+   closing carry-over 3. Nothing the graph core (`disco.graph.core` today)
+   imports, directly or indirectly, imports SQLAlchemy: graph masks keep
+   their vector logic in the core and their persistence beside the other
+   database code. The
    contract `graph-core-is-database-agnostic` loses
    `allow_indirect_imports = True` and still passes; decision 0001 is
    marked superseded.
-10. **Generated and native files keep working** *(architect)*. If a move
-    reaches `transport.proto`, `_version.py` or the `event_queue` extension,
-    the stubs are regenerated with the documented command (never edited),
-    the CMake install destination follows the module, and the wheels build
-    and pass on all three platforms (the release PR's `build.yml` run).
+10. **Generated and native files keep working** *(architect)*. The stubs of
+    `transport.proto` are regenerated with the documented command (never
+    edited), and the line `package disco.transports.proto;` stays as it is
+    although the file moves: it names the service on the wire. `_version.py`
+    stays in place. The CMake install folder and the generated files' paths in
+    `pyproject.toml` follow the moves. The wheels build and pass on all three
+    platforms (the release PR's `build.yml` run).
 11. **No contract or check is loosened** *(architect)*. No lint rule,
     import contract or mypy setting is relaxed to make the move pass
     (CLAUDE.md: always escalate).
-12. **The mechanics files move with their imports, and nothing else in them
-    changes** (owner; decision 0003). This is the owner's consent for
+12. **The mechanics files move, and only the lines that say where things are
+    change** (owner; decision 0003). This is the owner's consent for
     `simproc.py`, `event_queue/`, `runtime.py`, `node.py`, `envelopes.py`,
-    `router.py`, `partitioning.py` and `model/spec.py`, and it covers moving
-    the whole file and changing its import lines. Splitting one, reformatting
-    it or correcting a comment is not covered.
+    `router.py`, `partitioning.py` and `model/spec.py`. It covers moving a
+    whole file, its import lines, and the lines that only state the file's own
+    location: the `DESTINATION` and the path comment in
+    `event_queue/CMakeLists.txt`, and the path comments on line 1 of
+    `partitioning.py` and `model/spec.py`. Splitting a file, reformatting it or changing any other comment is not covered. The
+    blank lines the import sorter adds or drops count as import lines.
     - Each branch that touches one puts the line-by-line comparison in its
-      Evidence: `git diff -M` of the file against the branch's base shows
-      changed import lines only.
+      Evidence: `git diff -M` of the file against the branch's base.
     - If a cycle or a layer cannot be fixed within this limit, the branch
       stops and escalates.
 13. **The project's rules follow the files** *(architect)*. Every path in
-    `.claude/rules/*.md` that matches a file before a move matches that file
-    after it. A test fails when a listed path that names a module or package
-    under `src/disco/` matches no file; patterns by extension, such as
+    `.claude/rules/*.md` that matches a file before a move, under `src/` or
+    `tests/`, matches that file after it; the Evidence compares the matches
+    before and after. A test fails when a listed path that names a module or
+    package under `src/disco/` matches no file; patterns by extension, such as
     `src/**/*.pyx`, may match nothing.
 
 ## Out of scope
@@ -232,43 +286,60 @@ Round 3, 2026-12-23 (the option chosen):
   file formats, or what data leaves the process.
 - Deprecation shims for old import paths (owner: "A").
 - New features or API additions beyond gathering today's names into the
-  public interface. That includes a public way to store a partitioning for a
-  server run, and a common base for the exceptions: 01b records both as
-  carry-overs.
+  public interface. A common base for the exceptions is carry-over 32.
+- A public way to store a partitioning for a server run: a small requirement
+  directly after this one (owner; carry-over 31). Until then the README
+  documents the workaround, `partitioning.store(client.cluster.meta)`.
 - The Node interface (carry-overs 28–30): worked out with the owner first.
-- What the example simulates (requirement 02). Whichever lands second adapts
-  the example's imports; 02 is planned first.
+- What the example simulates (requirement 02), which lands first. 01d then
+  changes the example's imports, and raises its `disco-engine` floor to the
+  release that has the public interface.
 
 ## How the work is split *(architect)*
 
-- **01a, graph core without the database:** rule 9, and rules 5, 10 and 11
-  for its files. Confined to `disco.graph`, so it can run in parallel with
-  01b; it lands first or merges `origin/staging` before 01b moves anything
-  under `graph`.
-- **01b, the public interface and the internal layout:** rules 1–5 and 10–13.
-  The moves that model authors see, the README's interface and old-to-new
-  table, and the operator pin of rule 4. Stacked after nothing; its review
-  checks the interface against the example model.
-- **01c, cycles and a checked total layering:** rules 6, 7 and 8, and 5 and
-  11–13. Cut after 01b lands, because it layers the modules in their new
-  places. It rewrites `.importlinter`.
+Five branches, so that each file moves once and no contract names a path that
+does not exist:
+
+- **01a, graph core without the database:** rule 9, with 5 and 11.
+- **01b, no cycles:** rule 6, with 5, 11 and 12, in today's layout. After
+  01a: both change `.importlinter`.
+- **01c, the public interface:** rule 1 and the pins of rule 4. It only adds:
+  the old paths still work, and `disco.graph` drops its other names in 01d
+  (rule 3). It can run beside 01a and 01b, because it touches
+  `disco/__init__.py`, the README and new tests.
+- **01d, the move to `disco._internal`:** rules 2, 3, 4, 10, 12 and 13, with 5
+  and 11. After 01a–01c. It moves files and changes paths, nothing else, and
+  updates the paths in `.importlinter` in the same branch. The example and
+  the docs follow here.
+- **01e, the layers:** rules 7 and 8, with 11. After 01d. It rewrites
+  `.importlinter`.
+
+01b–01d land in one release, and that release needs the clean start of rule 4.
 
 Where it is most likely to go wrong:
-- **Breaking the cycles without editing the mechanics files.** `node.py`
-  keeps its `GraphData` annotations and `router.py` keeps its use of
-  `Transport`, so the cuts fall elsewhere: `model/` splits, with what
-  `graph_data` and `partitioning` need below `node` and the loader above it;
-  and the `Transport` protocol moves below the router, out of `transports`.
-- **The cost of the package root.** Importing any `disco` module runs
-  `disco/__init__.py`. If it imports the whole interface eagerly, every
-  worker and `disco --help` load scipy and scikit-learn. 01b measures the
-  start-up time of `disco --help` and `disco-server --help` before and after,
-  and a slowdown is escalated.
+- **Breaking the cycles without editing the mechanics files** (01b).
+  `partitioning.py` and `graph_data.py` need `Model`, whose class names
+  `Node`, so splitting `model/` alone leaves the cycle. What fits the limit:
+  a lower module that defines a read-only protocol, also named `Model`, with
+  the specification and the tables. `partitioning.py` then changes only its
+  import line, and the full class stays above `node`. `disco.model` must
+  stop importing the loader when it is itself imported. `Transport` moves
+  below the router, and `grpc_ingress` gets a small protocol for what it uses
+  of the worker.
+- **A moved file that loses its history or its rules** (01d). Keep each move
+  a pure rename in its own commit, before the commit that changes the import
+  lines.
+- **Layers that are looser than today's contracts** (01e). A module above the
+  metastore may import it under a `layers` contract, while a contract today
+  may forbid that. Rule 8's comparison is the proof.
 
 ## What this changes in `CLAUDE.md`, `ENGINEERING.md` and the user guide
 
 - `README.md`: the public interface (rule 1), a note that everything else
-  is internal (rule 2), and the old-to-new import table (rule 3).
+  is internal (rule 2), the old-to-new import table (rule 3), the workaround
+  for server runs, and the pandas section, which names `GraphData` and
+  `get_vertex_data` as if model authors import them.
+- The release notes: rule 4's two exceptions, with the upgrade steps.
 - `ENGINEERING.md`: each chapter's module names follow the moves; Ch 7
   states where graph-mask persistence lives (rule 9); a section records the
   package's layer order (rule 7) and the public interface.
@@ -277,6 +348,7 @@ Where it is most likely to go wrong:
 - `.claude/rules/*.md`: their paths follow the moves (rule 13).
 - `docs/users.md`: the import paths it names.
 - `docs/decisions/0001-*`: marked superseded once rule 9's contract holds.
-- `.importlinter`: rewritten on 01c (rules 7, 8), its header comment updated.
+- `.importlinter`: changed by 01a, 01b and 01d, rewritten on 01e (rules 7, 8),
+  its header comment included.
 - `docs/carry-overs.md`: items 1, 3, 6 and 7 deleted by the branches that
   close them.
