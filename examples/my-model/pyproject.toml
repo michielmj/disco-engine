@@ -2,21 +2,42 @@
 name = "my-model"
 description = "A Disco simulation model."
 version = "0.0.1"
+readme = "README.md"
+requires-python = ">=3.14"
 dependencies = [
+    # 0.0.8 is the first release with the TestRun.initialize() this model calls; the
+    # ".dev0" also accepts a checkout on its way to 0.0.8.
+    "disco-engine>=0.0.8.dev0",
+    "disco-data-logger>=0.2.0",
+    "disco-toolbox>=0.1.0",
     "numpy~=2.5",
     "pandas~=3.1",
     "python-graphblas~=2026.11",
-    "disco-toolbox>=0.1.0",
     "scipy>=1.17",
-    "disco-tools>=0.2.0",
+    "SQLAlchemy~=2.0",
+]
+
+[dependency-groups]
+test = [
+    "pytest>=8",
+    "pytest-timeout>=2.3",
 ]
 
 [build-system]
-requires = [
-    "setuptools>=69",
-    "setuptools-scm>=8"
-]
+requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
+
+# Files that are not Python are only in the wheel when they are named here.
+[tool.setuptools.package-data]
+my_model_pkg = ["model.yml"]
 
 [project.entry-points."disco.models"]
 my-model = "my_model_pkg.plugin:model_package"
+
+[tool.pytest.ini_options]
+addopts = "-q --import-mode=importlib"
+testpaths = ["tests"]
+timeout = 120
+filterwarnings = [
+    "error::FutureWarning",
+]

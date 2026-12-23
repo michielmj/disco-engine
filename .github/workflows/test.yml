@@ -68,3 +68,44 @@ jobs:
 
       - name: Type check
         run: uv run --locked mypy
+
+  # The example model is tested as a user has it: its own wheel, installed beside
+  # the disco of this checkout. The wheel is built from an export without .git, so
+  # a file that is not declared as package data is missing here.
+  example-model:
+    name: Example model
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.14", "3.15"]
+
+    env:
+      CMAKE_GENERATOR: "Ninja"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      UV_PYTHON: ${{ matrix.python-version }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # without the history disco builds as version 0.0.0
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Build the example's wheel from an export without .git
+        run: |
+          mkdir "$RUNNER_TEMP/export"
+          git archive HEAD examples/my-model | tar -x -C "$RUNNER_TEMP/export"
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist" "$RUNNER_TEMP/export/examples/my-model"
+
+      - name: Install disco and the wheel
+        run: |
+          uv venv "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" . "$RUNNER_TEMP"/dist/*.whl \
+            --group examples/my-model/pyproject.toml:test
+
+      - name: Run the example's tests
+        working-directory: examples/my-model
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -p no:cacheprovider'
