@@ -1,0 +1,3 @@
+# created by python -m my_model_pkg.scenario and my_model_pkg.run
+my-model.db
+results/
