@@ -1,130 +1,155 @@
-import pickle
 from collections.abc import Iterable
 from typing import Any
 
-import graphblas as gb
+import numpy as np
+import pandas as pd
+from graphblas import Vector, semiring
 from toolbox.orderbook import Orderbook
-from tools.errsnap import capture
-from tools.mp_logging import getLogger
 
 from disco.node import Event, Node
-from my_model_pkg.sampling import get_dists, sample_dists
+from my_model_pkg.sampling import get_distributions, sample_demand
 
-logger = getLogger(__name__)
+# The order book key of a point's own customers. No node has an empty name.
+CUSTOMERS = b""
 
 
 class StockingPoint(Node):
     """
-    This implementation of StockingPoint handles both demand and stock. Events that need to be handled:
-    -> order from another node
-    -> supply from another node
-    -> own demand generation
+    Stocking points that sell to customers and order back up to a target.
 
-    Predecessors:
-    -> order process from nodes that
-    -> supply process on nodes that send goods
+    One instance is many stocking points at once: every vertex the partitioner
+    gave it. State is therefore kept in numpy arrays with one entry per point,
+    and whatever flows along the graph is a graphblas product with the demand or
+    supply map. A Python loop over points would make a large model slow; the
+    loops here each handle a whole vector (per event, order or target node).
 
-    Successors:
+    Every period has two steps, one per simproc.
 
+    ``demand`` (orders travel to the supplier, within the same period):
+
+    1. sample the demand of the point's own customers;
+    2. take in the orders from the points it supplies;
+    3. order back up to ``ip_target``;
+    4. send itself an event on ``supply``.
+
+    ``supply`` (goods travel to the customer, one lead time later):
+
+    1. add the goods received to stock;
+    2. serve open orders from stock, oldest first: ``Orderbook`` keeps the
+       shortage open until stock arrives;
+    3. ship what was ordered by other nodes, and record stock and shortage.
+
+    The ``demand`` simproc may not send goods to another node: across simprocs a
+    node only sends to itself. It reaches the other nodes' ``supply`` through its
+    own ``supply`` simproc, which runs after all of the period's orders are in.
+
+    A point without a supplier never runs short: its stock is infinite.
     """
 
     def __init__(self, params: dict[str, Any]):
+        data = self.data.vertex_data(columns=["ip_target", "dem_dist", "dem_loc", "dem_scale"])
+        self.ixs = data.index.to_numpy()  # the vertices of this node's points
+        num_points = self.ixs.size
 
-        data = self.data.vertex_data(columns=["ip_target", "dem_dist", "dem_params"])
-        self.ixs = data.index.array
-
-        # Stock data
-        self.target_ip = data["ip_target"].astype(float).fillna(0).to_numpy()
-        self.inv_oh = self.target_ip.copy()
-
-        # Demand data
-        self.orderbook = Orderbook()
-        self.demand_dists = get_dists(data, "dem_dist", "dem_params")
         self.demand_map = self.data.simproc("demand").outbound_map()
-        self.next_order = 0.0
-
-        # Supply data
         self.supply_map = self.data.simproc("supply").outbound_map()
-        lead_times = self.data.simproc("supply").outbound_edge_data(columns=["lead_time"])
-        lead_times = lead_times.reset_index("target_index", drop=False)
+
+        # A point has a supplier when a supply edge leads to it.
+        inbound = self.data.simproc("supply").inbound_map()
+        self.has_supplier = inbound.reduce_columnwise().new()[self.ixs].new().to_dense(0.0) > 0
+
+        # One entry per lead time: the lead time, and the points it applies to.
+        edges = self.data.simproc("supply").outbound_edge_data(columns=["lead_time"])
         self.lead_times = [
-            (lt, gb.Vector.from_coo(ix.array, True, size=self.data.num_vertices))
-            for lt, ix in lead_times.groupby("lead_time")["target_index"]
+            (lead_time, self.vertex_mask(group.index.get_level_values("target_index")))
+            for lead_time, group in edges.groupby("lead_time")
         ]
 
-        # Statistics
-        self.dl_inv_pos = self.dlogger.register_periodic_stream(
-            {"node": self.name},
-            epoch_scale=1e-3,
-            value_scale=1e-6,
+        self.distributions = get_distributions(data)
+
+        # State, one entry per point.
+        self.target = data["ip_target"].astype(float).fillna(0.0).to_numpy()
+        self.stock = np.where(self.has_supplier, self.target, np.inf)
+        self.on_order = np.zeros(num_points)
+        self.open_demand = np.zeros(num_points)  # the total of the order book
+        self.orderbook = Orderbook()
+
+        # Results, for the points that can run short.
+        self.stock_stream, self.open_demand_stream = (
+            self.dlogger.register_stream(
+                {"node": self.name, "measure": measure}, epoch_scale=1e-3, value_scale=1e-6
+            )
+            for measure in ("stock", "open_demand")
         )
 
+    def vertex_mask(self, vertices: pd.Index) -> Vector:
+        return Vector.from_coo(vertices.to_numpy(), True, size=self.data.num_vertices)
+
     def on_events(self, simproc: str, events: Iterable[Event]) -> None:
-        if self.active_simproc_name == "demand":
-            self.handle_demand_events(events)
-        elif self.active_simproc_name == "supply":
-            self.handle_supply_events(events)
+        if simproc == "demand":
+            self.handle_demand(events)
+        else:
+            self.handle_supply(events)
 
-    def handle_demand_events(self, events: Iterable[Event]):
+    # -- the demand simproc ---------------------------------------------------
+
+    def handle_demand(self, events: Iterable[Event]) -> None:
+        # Own customers first, then the ordering nodes by name.
+        demand = sample_demand(self.rng, self.distributions, self.ixs.size)
+        self.add_order(CUSTOMERS, demand)
+        for event in sorted(events, key=lambda event: event.sender_node):
+            self.add_order(event.sender_node.encode(), event.data[self.ixs].new().to_dense(0.0))
+
+        self.place_orders()
+        self.send_event(self.name, "supply", self.epoch, data=None)
+        self.wakeup(self.epoch + 1.0)
+
+    def add_order(self, key: bytes, quantities: np.ndarray) -> None:
+        self.orderbook.append(key, quantities)
+        self.open_demand += quantities
+
+    def place_orders(self) -> None:
+        position = self.stock + self.on_order - self.open_demand
+        order = np.where(self.has_supplier, np.maximum(self.target - position, 0.0), 0.0)
+        self.on_order += order
+
+        # From "quantity per point" to "quantity per supplying point".
+        order = Vector.from_coo(self.ixs, order, size=self.data.num_vertices).select(">", 0).new()
+        upstream = semiring.plus_times(order @ self.demand_map).new()
+        for node, quantities in self.data.by_node(upstream):
+            self.send_event(node, "demand", self.epoch, data=quantities)
+
+    # -- the supply simproc ---------------------------------------------------
+
+    def handle_supply(self, events: Iterable[Event]) -> None:
         for event in events:
-            assert isinstance(event.data, gb.Vector)
-            arr = event.data[self.ixs].to_dense(0.0)
-            key = pickle.dumps(int(event.headers.get("delivery_node_idx")))
-            self.orderbook.append(key=key, arr=arr)
+            if event.sender_simproc == "supply":  # goods; the other event is our own signal
+                received = event.data[self.ixs].new().to_dense(0.0)
+                self.stock += received
+                self.on_order -= received
 
-        self.fulfill_demand()
-        if self.next_order >= self.epoch:
-            self.place_orders()
-            self.next_order += 1.0
-            self.wakeup(self.next_order)
+        # allocate_greedy takes what it serves off self.stock.
+        for key, served in self.orderbook.allocate_greedy(self.stock):
+            self.open_demand -= served
+            if key != CUSTOMERS:
+                self.ship(key.decode(), served)
 
-    def handle_supply_events(self, events: Iterable[Event]):
-        for event in events:
-            assert event.data is gb.Vector
-            arr = event.data[self.ixs].to_dense(0.0)
-            self.inv_oh += arr
+        self.record_results()
 
-        self.fulfill_demand()
+    def ship(self, node: str, quantities: np.ndarray) -> None:
+        """Send goods, given per supplying point, to the points of ``node``."""
+        node_points = self.data.incidence_matrix[self.data.partitioning.node_indices[node], :].new()
+        # Keep the supply edges that lead to that node: matrix * vector selects columns.
+        to_node = (self.supply_map * node_points).new()
+        shipped = Vector.from_coo(self.ixs, quantities, size=self.data.num_vertices)
+        delivery = semiring.plus_times(shipped @ to_node).new().select(">", 0).new()
 
-    def fulfill_demand(self):
+        for lead_time, points in self.lead_times:
+            part = delivery.dup(mask=points.S)
+            if part.nvals > 0:
+                self.send_event(node, "supply", self.epoch + lead_time, data=part)
 
-        for key, arr in self.orderbook.allocate_greedy(self.inv_oh):
-            target_node_idx = pickle.loads(key)
-            target_node = self.data.node_specs[target_node_idx].node_name
-            fulfillment = gb.Vector.from_coo(self.ixs, arr, size=self.data.num_vertices)
-            outbound = self.data.incidence_matrix[target_node_idx, :] * self.supply_map
-            delivery = gb.op.plus_times(fulfillment @ outbound).select("!=", 0).new()
-            for lt, mask in self.lead_times:
-                lt_delivery = delivery.dup(mask=mask)
-                if lt_delivery.nvals > 0:
-                    self.send_event(
-                        target_node=target_node,
-                        target_simproc="supply",
-                        epoch=self.epoch + lt,
-                        data=lt_delivery,
-                    )
-
-        self.dl_inv_pos.record(self.epoch, self.ixs, self.inv_oh)
-
-    def place_orders(self):
-        with capture({"data": self.data, "demand_map": self.demand_map}):
-            sample = sample_dists(
-                rng=self.rng,
-                dists=self.demand_dists,
-                sample_indices=self.ixs,
-                num_vertices=self.data.num_vertices,
-                lower=0,
-            )
-
-            order_qty = gb.op.plus_times(sample @ self.demand_map)
-            for node, order in self.data.by_node(order_qty):
-                try:
-                    self.send_event(
-                        target_node=node,
-                        target_simproc="demand",
-                        epoch=self.epoch,
-                        data=order,
-                        headers={"delivery_node_idx": str(self.data.node_index)},
-                    )
-                except:
-                    raise
+    def record_results(self) -> None:
+        points = self.ixs[self.has_supplier]
+        self.dlogger.record(self.stock_stream, self.epoch, points, self.stock[self.has_supplier])
+        self.dlogger.record(self.open_demand_stream, self.epoch, points, self.open_demand[self.has_supplier])
