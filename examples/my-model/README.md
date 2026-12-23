@@ -72,6 +72,8 @@ customers. Negative samples count as no demand.
 - A point supplies at most one point at each other echelon and location.
 - One lead time between two locations, positive and in whole periods.
 - A supply edge for every demand edge, in the opposite direction.
+- No cycle in the supply links: no point is, directly or through others, its own
+  supplier. A run of such a scenario does not finish.
 
 The model does not check these.
 

@@ -6,12 +6,12 @@ These are an Experimentor's steps: settings, model, the scenario's graph, a
 partitioning, an experiment, a local test run, and the recorded results.
 """
 
-import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
-from data_logger import DataLogger
+from data_logger import Collector, DataLogger
 from sqlalchemy import select
 
 from disco.config import AppSettings
@@ -51,13 +51,12 @@ def simulate(
         scenario_id=scenario_id,
         allowed_partitionings=[partitioning.partitioning_id],
     )
-    dlogger = DataLogger(results_dir)
     testrun = TestRun(
         experiment=experiment,
         graph=graph,
         settings=settings,
         model=model,
-        dlogger=dlogger,
+        dlogger=DataLogger(results_dir),
         partitioning=partitioning,
         master_seed=master_seed,
         loglevel="WARNING",
@@ -67,7 +66,7 @@ def simulate(
     testrun.close()
 
     points = stocking_points(session_manager, scenario_id)
-    results = read_records(dlogger, results_dir)
+    results = read_records(results_dir)
     results["key"] = graph.vertices[results.pop("vertex").to_numpy()]
     return results.merge(points, on="key")
 
@@ -79,23 +78,20 @@ def stocking_points(session_manager: SessionManager, scenario_id: str) -> pd.Dat
         return pd.DataFrame(session.execute(query).all(), columns=["key", "location"])
 
 
-def read_records(dlogger: DataLogger, results_dir: Path) -> pd.DataFrame:
+def read_records(results_dir: Path) -> pd.DataFrame:
     """Turn disco-data-logger's files into one row per epoch and vertex."""
-    # Each stream has a small JSON file with its labels, which name the measure.
-    measures = {}
-    for path in (results_dir / "streams").glob("*.json"):
-        labels = json.loads(path.read_text(encoding="utf-8"))
-        measures[labels["stream_id"]] = labels["measure"]
+    # The collector decodes the records and adds each stream's "measure" label. It
+    # hands them in batches to a writer: anything with write_batch and a schema.
+    batches = []
+    writer = SimpleNamespace(schema=None, write_batch=batches.append)
+    Collector([results_dir]).collect(writer, columns=["measure"])
 
-    # A record is one stream's vector at one epoch.
-    records = [
-        pd.DataFrame({"measure": measures[stream], "epoch": epoch, "vertex": vertices, "value": values})
-        for stream, epoch, vertices, values in dlogger.decode_all_segments()
-    ]
-
-    table = pd.concat(records, ignore_index=True)
+    # A record holds a vector: give each of its entries a row of its own.
+    table = pd.concat([batch.to_pandas() for batch in batches], ignore_index=True)
+    table = table.explode(["indices", "values"]).dropna(subset="indices")  # drops empty records
+    table = table.astype({"indices": "int64", "values": "float64"}).rename(columns={"indices": "vertex"})
     table["epoch"] = table["epoch"].round(3)
-    table = table.pivot(index=["epoch", "vertex"], columns="measure", values="value")
+    table = table.pivot(index=["epoch", "vertex"], columns="measure", values="values")
     return table.reset_index().rename_axis(columns=None)
 
 

@@ -131,8 +131,11 @@ def per_period(results: pd.DataFrame, column: str) -> dict[str, list[float]]:
 def test_stock_and_shortage_period_by_period(hand_run):
     """
     Rules 2, 3, 5 and 6. In period 1 R holds 5 of A: its own customers take 2,
-    then L1 (first by name) gets 3 of 4, and L2 nothing. Later receipts serve
-    what stayed open. B@R has no supplier, so B@L1 always gets what it ordered.
+    then L1 (first by name) gets 3 of 4, and L2 nothing. B@R has no supplier, so
+    B@L1 always gets what it ordered.
+
+    This pins the order within one period. Demand is constant, so it cannot tell
+    which period's orders a receipt serves first: see the test of oldest first.
     """
     results = hand_run[0]
 
@@ -148,6 +151,48 @@ def test_stock_and_shortage_period_by_period(hand_run):
         "A@L2": [0, 0, 0, 1, 1],
         "B@L1": [0, 0, 0, 0, 0],
     }
+
+
+def test_oldest_orders_are_served_first(tmp_path, monkeypatch):
+    """
+    Rule 3: first come, first served, over periods. R's customers and the shop L
+    ask for different amounts in each of three periods, and R runs short. R's
+    supplier is two periods away; L has no target, so it orders what is asked.
+    """
+    points = pd.DataFrame(
+        [
+            # key, echelon, location, ip_target, and which demand series
+            ("A@G", 3, "G", np.nan, np.nan),
+            ("A@R", 2, "R", 3, 0),
+            ("A@L", 1, "L", np.nan, 1),
+        ],
+        columns=["key", "echelon", "location", "ip_target", "dem_loc"],
+    )
+    points["dem_dist"] = np.where(points["dem_loc"].notna(), "uniform", None)
+    points["dem_scale"] = 0.0
+    supply = pd.DataFrame(
+        [("A@G", "A@R", 2.0), ("A@R", "A@L", 1.0)], columns=["source_key", "target_key", "lead_time"]
+    )
+    # In place of sampling, a fixed series per period; a point's location picks its series.
+    series = {0: iter([2, 5, 1, 0, 0, 0]), 1: iter([6, 3, 4, 0, 0, 0])}
+
+    def fixed_demand(rng, distributions, num_points):
+        demand = np.zeros(num_points)
+        for _, positions, loc, _ in distributions:
+            demand[positions] = next(series[loc[0]])  # one such point per node here
+        return demand
+
+    monkeypatch.setattr(stockingpoint, "sample_demand", fixed_demand)
+
+    results = simulate(build(tmp_path, points, supply), tmp_path / "results", duration=6)
+
+    # Period 2 brings R 8: the 5 L still misses from period 0, then 3 of the 5
+    # its own customers asked in period 1. What was asked in period 2 waits.
+    assert per_period(results, "open_demand") == {
+        "A@R": [5, 13, 10, 2, 0, 0],
+        "A@L": [6, 8, 12, 7, 2, 0],
+    }
+    assert per_period(results, "stock") == {"A@R": [0, 0, 0, 0, 3, 3], "A@L": [0, 0, 0, 0, 0, 0]}
 
 
 def test_points_order_up_to_their_target(hand_run):
