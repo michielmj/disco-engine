@@ -1,8 +1,8 @@
 # 01: Restructuring: one public interface, a layered package, no technical debt in the layout
 
-**Status: draft for the product owner's approval, 2026-12-23, revision 3.**
-- **Next:** a scoped review of this revision, then the owner's approval.
-  Nothing is briefed until then.
+**Status: draft for the product owner's approval, 2026-12-25, revision 4.**
+- **Next:** the owner's answer on `df_to_table` (rule 1), then the owner's
+  approval. Nothing is briefed until then.
 - **Once approved,** this document wins wherever it and a brief disagree.
 - **Revision 2** (2026-12-23): the owner's round 2 and 3 answers are worked
   into the rules. The public interface is listed by role (rule 1), the
@@ -13,6 +13,11 @@
   (rule 2), upgrades start clean (rule 4), location lines in the mechanics
   files may change (rule 12), and the work is split into five branches so
   that each file moves once.
+- **Revision 4** (2026-12-25), after the scoped review round 3 ("ready to
+  brief once two points in the branch split are corrected"): the public
+  interface comes before the cycle cuts, and each test sits on the branch
+  where it can pass. The interface is checked against the example as it
+  landed (#71), which adds two names and one question to rule 1.
 
 ## The requirement, in the product owner's words
 
@@ -158,9 +163,17 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
    - **For the Experimentor,** from `disco`: `Client`, `AppSettings`,
      `SpectralClusteringPartitioner` and the public exceptions (owner);
      `get_settings`, `SessionManager`, `load_model`, `db_install`,
-     `graph_from_model`, `SimplePartitioner`, `Experiment`, `TestRun` and
-     `__version__` *(architect)*. `db_install` creates a model's tables,
-     which preparing scenario data needs.
+     `graph_from_model`, `SimplePartitioner`, `Experiment`, `TestRun`,
+     `Model`, `DatabaseSettings` and `__version__` *(architect)*.
+     `db_install` creates a model's tables, which preparing scenario data
+     needs. `DatabaseSettings` is what a script needs to state its database in
+     Python, and `Model` is the type of what `load_model` returns; the example
+     uses both.
+   - **Open, for the owner: `df_to_table`.** The example writes its scenario
+     tables with this helper of `disco.database`. Proposed: it stays internal,
+     following the owner's "Loading data in a database is outside the scope of
+     disco-engine" (`docs/users.md`), and the example writes its rows itself
+     with pandas and SQLAlchemy.
    - **`disco.graph`** holds the scenario functions only:
      `create_graph_schema`, `store_graph` and `load_graph_for_scenario`
      (owner). The other names exported today become internal.
@@ -188,20 +201,23 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
      fails when importing `disco.__main__` or `disco-server`'s entry point
      loads graphblas, scipy, scikit-learn, pandas, SQLAlchemy, grpc or kazoo.
    - Tests pin the exact contents of both `__all__`, import every name from
-     where the interface says, and fail if the example imports anything of
-     disco from outside the interface.
+     where the interface says, and fail if the example, its tests included,
+     imports anything of disco from outside the interface.
 2. **Everything outside the public interface is internal** (owner). Its
    modules may be moved, renamed and split freely, now and later (the
    mechanics files only as rule 12 allows), and the layout says so: they live
    in one package, `disco._internal` *(architect)*. Beside it are only
    `disco/__init__.py`, `disco/graph/__init__.py` (both only export names),
    `disco/__main__.py` and the generated `disco/_version.py`. A test fails
-   when `disco` contains any other module.
+   when `disco` contains any other module, or when a module in
+   `disco._internal` imports `disco` itself or `disco.graph`.
 3. **Old import paths stop working in the restructuring release** (owner).
    No compatibility shims or deprecation warnings. The README gets a table
    from every import path the example model, the README and `ENGINEERING.md`
-   used before to its replacement. A test shows that each old path in that
-   table fails to import, the names dropped from `disco.graph` included.
+   used to its replacement, as those paths were before 01a. A test shows that
+   each old import in that table fails, by name (`from disco.model import
+   load_model`) and not only by module, the names dropped from `disco.graph`
+   included.
 4. **Operators see no change, with two exceptions they are told about**
    (owner). The console scripts `disco` and `disco-server` keep their names,
    options and behaviour; every `config.toml` key and environment variable
@@ -217,7 +233,9 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
    does not change what any function does. The whole suite passes with test
    changes limited to import paths, plus tests for the new rules. Where rule 9
    moves the persistence of graph masks out of `GraphMask`, the tests that
-   call it call its new place. A test whose assertions change is a finding.
+   call it call its new place. An error message that names a moved path names
+   the public one instead (`model/loader.py:153` says "disco.node.Node"). A
+   test whose assertions change for any other reason is a finding.
    Decision 0002 applies: nothing is re-implemented on the way.
 6. **No import cycles** *(architect)*, closing carry-over 7. There is no
    cycle between modules, nor between sibling packages at any level, counting
@@ -250,7 +268,8 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
     `transport.proto` are regenerated with the documented command (never
     edited), and the line `package disco.transports.proto;` stays as it is
     although the file moves: it names the service on the wire. `_version.py`
-    stays in place. The CMake install folder and the generated files' paths in
+    stays in place. The CMake install folder, the `add_subdirectory` line in
+    the top-level `CMakeLists.txt` and the generated files' paths in
     `pyproject.toml` follow the moves. The wheels build and pass on all three
     platforms (the release PR's `build.yml` run).
 11. **No contract or check is loosened** *(architect)*. No lint rule,
@@ -263,8 +282,9 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
     whole file, its import lines, and the lines that only state the file's own
     location: the `DESTINATION` and the path comment in
     `event_queue/CMakeLists.txt`, and the path comments on line 1 of
-    `partitioning.py` and `model/spec.py`. Splitting a file, reformatting it or changing any other comment is not covered. The
-    blank lines the import sorter adds or drops count as import lines.
+    `partitioning.py` and `model/spec.py`. Splitting a file, reformatting it
+    or changing any other comment is not covered. The blank lines the import
+    sorter adds or drops count as import lines.
     - Each branch that touches one puts the line-by-line comparison in its
       Evidence: `git diff -M` of the file against the branch's base.
     - If a cycle or a layer cannot be fixed within this limit, the branch
@@ -283,7 +303,8 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
 - Strict type checking, carry-over 2: a follow-up after this requirement
   (owner's topic: "mypy strict, item 2, follows").
 - Any change to the wire format (`transport.proto` messages, envelopes),
-  file formats, or what data leaves the process.
+  file formats, or what data leaves the process. The one exception is the
+  state stored in ZooKeeper, which rule 4 covers.
 - Deprecation shims for old import paths (owner: "A").
 - New features or API additions beyond gathering today's names into the
   public interface. A common base for the exceptions is carry-over 32.
@@ -291,9 +312,9 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
   directly after this one (owner; carry-over 31). Until then the README
   documents the workaround, `partitioning.store(client.cluster.meta)`.
 - The Node interface (carry-overs 28–30): worked out with the owner first.
-- What the example simulates (requirement 02), which lands first. 01d then
-  changes the example's imports, and raises its `disco-engine` floor to the
-  release that has the public interface.
+- What the example simulates (requirement 02, landed in #71). Only its
+  imports change here, on 01b. Its `disco-engine` floor is raised in the
+  release that has the public interface, once that number is known.
 
 ## How the work is split *(architect)*
 
@@ -301,23 +322,26 @@ Five branches, so that each file moves once and no contract names a path that
 does not exist:
 
 - **01a, graph core without the database:** rule 9, with 5 and 11.
-- **01b, no cycles:** rule 6, with 5, 11 and 12, in today's layout. After
-  01a: both change `.importlinter`.
-- **01c, the public interface:** rule 1 and the pins of rule 4. It only adds:
-  the old paths still work, and `disco.graph` drops its other names in 01d
-  (rule 3). It can run beside 01a and 01b, because it touches
-  `disco/__init__.py`, the README and new tests.
+- **01b, the public interface:** rule 1 and the pins of rule 4. It only adds:
+  the old paths still work. The example moves to the interface here, and the
+  exact contents of `disco`'s `__all__` are pinned. It can run beside 01a: it
+  touches `disco/__init__.py`, the example, the README and new tests.
+- **01c, no cycles:** rule 6, with 5, 11 and 12, in today's layout. After 01a
+  and 01b: `disco.model` stops importing the loader, which the example no
+  longer depends on by then. New top-level modules are added to the contracts
+  that list modules by hand. Its first step runs `acyclic_siblings` on the
+  tree as it is, to see every cycle.
 - **01d, the move to `disco._internal`:** rules 2, 3, 4, 10, 12 and 13, with 5
-  and 11. After 01a–01c. It moves files and changes paths, nothing else, and
-  updates the paths in `.importlinter` in the same branch. The example and
-  the docs follow here.
+  and 11. After 01c. It moves files and changes paths, nothing else, and
+  updates the paths in `.importlinter` in the same branch. `disco.graph` drops
+  its other names here, and its `__all__` is pinned. The docs follow here.
 - **01e, the layers:** rules 7 and 8, with 11. After 01d. It rewrites
   `.importlinter`.
 
-01b–01d land in one release, and that release needs the clean start of rule 4.
+01a–01d land in one release, and that release needs the clean start of rule 4.
 
 Where it is most likely to go wrong:
-- **Breaking the cycles without editing the mechanics files** (01b).
+- **Breaking the cycles without editing the mechanics files** (01c).
   `partitioning.py` and `graph_data.py` need `Model`, whose class names
   `Node`, so splitting `model/` alone leaves the cycle. What fits the limit:
   a lower module that defines a read-only protocol, also named `Model`, with
@@ -326,9 +350,13 @@ Where it is most likely to go wrong:
   stop importing the loader when it is itself imported. `Transport` moves
   below the router, and `grpc_ingress` gets a small protocol for what it uses
   of the worker.
+- **A lazy interface that hides mistakes** (01b). The type checker needs the
+  names in a `TYPE_CHECKING` block, and the module's `__getattr__` out of its
+  sight: otherwise mypy accepts any misspelled name imported from `disco`.
 - **A moved file that loses its history or its rules** (01d). Keep each move
   a pure rename in its own commit, before the commit that changes the import
-  lines.
+  lines. In a used checkout a leftover folder with only `__pycache__` still
+  imports as an empty package, so run rule 3's test on a clean one too.
 - **Layers that are looser than today's contracts** (01e). A module above the
   metastore may import it under a `layers` contract, while a contract today
   may forbid that. Rule 8's comparison is the proof.
@@ -348,7 +376,7 @@ Where it is most likely to go wrong:
 - `.claude/rules/*.md`: their paths follow the moves (rule 13).
 - `docs/users.md`: the import paths it names.
 - `docs/decisions/0001-*`: marked superseded once rule 9's contract holds.
-- `.importlinter`: changed by 01a, 01b and 01d, rewritten on 01e (rules 7, 8),
+- `.importlinter`: changed by 01a, 01c and 01d, rewritten on 01e (rules 7, 8),
   its header comment included.
 - `docs/carry-overs.md`: items 1, 3, 6 and 7 deleted by the branches that
   close them.
