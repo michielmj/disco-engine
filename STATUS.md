@@ -11,8 +11,8 @@ This is where the work stands. Specs say *what* (`specs/`); this file says
 | Python 3.14–3.15, dependency upgrades | `py314-deps` | landed in `staging` (#49), 2026-11-21 | none (owner's direction, 2026-11-21) | round 1: scoped re-review, 0 FAIL; round 2 (example only): no re-review: prescribed, diff checked by the architect |
 | Wave 1: defects and small fixes (carry-overs 4, 5, 8–14) | `graph-defects` (8, 9, 11, 12, 14), `tooling-fixes` (4, 13), `testrun-params` (10, 5) | landed in `staging`, 2026-11-25: `tooling-fixes` (#52), `testrun-params` (#53), `graph-defects` (#54) | none (owner's priorities, 2026-11-25; D4 answered "A") | `tooling-fixes`: 0 FAIL, round 1 prescribed, no re-review: diff checked by the architect. `testrun-params`: 1 FAIL, round 1, scoped re-review 0 FAIL. `graph-defects`: 3 FAIL, round 1, scoped re-review 2 FAIL, round 2, scoped re-review 0 FAIL. Merged tree of all three: 555 passed, 1 skipped (native Linux, Python 3.14). The reviews found carry-overs 15–22. |
 | Dependencies do their own work (decision 0002) | `dependency-fixes` | landed in `staging`, 2026-11-26: process change (#57), `dependency-fixes` (#59) | none (owner's direction, 2026-11-26) | `dependency-fixes`: 0 FAIL; the architect read the production diff and corrected two doc observations before landing. Closed carry-overs 15, 17, 18. Fill 418 → 45 ms (2,000 small frames); cycle check 113 s → 18 ms (100k chain); topology 0.83–1.24 → 0.63–0.72 s. |
-| The example model simulates a working supply chain | `req/02-example-model` | requirement revision 2, reviewed 2026-12-23 (1 round), waits for the owner's approval | 02 | owner, 2026-12-23: "Let's do requirement 02 now." It goes before 01, whose public interface is tested against the example. |
-| Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `req/01-restructuring` | requirement revision 3, 2026-12-23 (round 2 processed), in scoped review, no PR yet | 01 | Five branches, 01a–01e. A small requirement for storing a partitioning follows it (carry-over 31). Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it |
+| The example model simulates a working supply chain | `example-model` | landed in `staging` (#71), 2026-12-23 | 02 | owner, 2026-12-23: "Let's do requirement 02 now." 2 FAIL, round 1; no re-review: results proven equal and the new test mutation-verified, diff checked by the architect. Closed carry-over 21. |
+| Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `req/01-restructuring` | requirement revision 4, reviewed 2026-12-23 (rounds 2 and 3), no PR yet | 01 | Five branches, 01a–01e. A small requirement for storing a partitioning follows it (carry-over 31). Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it |
 
 ## Releases
 
@@ -63,14 +63,14 @@ skip on each; the project's `-q -q` prints no totals).
 - Release v0.0.8: publish a GitHub release with tag `v0.0.8` on `ea2f766`
   (the merge of #56 in `main`). That starts `release-publish.yml`, which
   publishes to PyPI.
-- Run the example model's tests on 3.14: `examples/my-model` now calls
-  `testrun.initialize()` (no argument), which needs this release's
-  disco-engine installed beside it (carry-over 21). Its tests could not run
-  in the cloud container.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 16, 19, 20, 22–25 and 27 (requirement 02 closes 21),
+- Prioritise carry-overs 16, 19, 20, 22–25, 27 and 32,
   and the open GitHub issues #20, #22 and #23, which are not in the backlog.
+- Your OK for one line in `CLAUDE.md` § Commands and a note in the run-tests
+  skill: the command that runs the example's tests (requirement 02), which
+  `uv run pytest` does not cover. It is in `examples/my-model/README.md`.
+- The example model on Windows: not checked (#71).
 - Start Claude Code in the project, accept the workspace-trust dialog, and
   ask it to run `env` and `git push --force`; both must be blocked by
   `guard_shell.py`.

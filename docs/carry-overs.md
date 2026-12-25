@@ -32,7 +32,6 @@ a first stable release."
 | # | Found in | Problem | Decision needed | Priority |
 |---|---|---|---|---|
 | 20 | testrun-params review | `ENGINEERING.md` Ch 8 (around line 2662) says a node has a no-argument `__init__` and that a "NodeController" calls `node.initialize(experiment=..., replication=..., resources=..., params=...)`. Ch 11 and `runtime.py:304` say the node's `__init__` receives `params`. | Correct Ch 8 to the code. | unset |
-| 21 | testrun-params review | `examples/my-model` declares no disco-engine dependency, although it is a disco model: it runs against whichever disco is installed beside it. Its tests could not run in the cloud container (`data_logger` not importable). | Declare the dependency, or document how the example is installed. | unset |
 | 22 | wave 1 | `.python-version` is 3.15, but in the cloud container (Python 3.15 beta) graphblas has no build, so `uv run pytest` fails at collection; every wave 1 branch ran with `uv run --python 3.14`. CI's 3.15 job passed on 2026-11-21. | Check whether this holds on a released 3.15; if so, pin `.python-version` to 3.14 or say so in the run-tests skill. | unset |
 
 ## Structure, for the restructuring
@@ -54,7 +53,7 @@ adopt."
 
 | # | Found in | Problem | Where | Priority |
 |---|---|---|---|---|
-| 28 | interface review, 2026-11-27 | A node sends to another node instance by name, so model code depends on the partitioner's allocation (`self.data.node_specs`, `incidence_matrix`, `by_node`, the sender index in a pickled header, as `examples/my-model` does). Suggested: send vectors or edge matrices over target vertices on a named flow, and let disco route. Owner: work it out together, use case by use case; it touches routing and promises, so decision 0003 applies. | `src/disco/node.py`, `graph_data.py`, `examples/my-model` | owner (design together) |
+| 28 | interface review, 2026-11-27 | A node sends to another node instance by name, so model code depends on the partitioner's allocation (`self.data.node_specs`, `incidence_matrix`, `by_node`, as `examples/my-model` does). Suggested: send vectors or edge matrices over target vertices on a named flow, and let disco route. Owner: work it out together, use case by use case; it touches routing and promises, so decision 0003 applies. | `src/disco/node.py`, `graph_data.py`, `examples/my-model` | owner (design together) |
 | 29 | interface review, 2026-11-27 | One `on_events(simproc, events)` handler dispatched by `if self.active_simproc_name == ...`. Adopted (owner): one handler per simproc, checked against `model.yml` when the model loads. | `src/disco/node.py`, `runtime.py` | adopted, unscheduled |
 | 30 | interface review, 2026-11-27 | `self.data` mixes the node's own data (`vertex_data`, edge data, maps) with routing internals (`node_specs`, `incidence_matrix`, `by_node`, `node_index`). Adopted (owner): separate the two. Depends on 28 for what replaces the internals in model code. | `src/disco/graph_data.py` | adopted, after 28 |
 | 31 | requirement 01, 2026-12-23 | An Experimentor cannot start a server run through the public interface alone: the orchestrator reads the partitioning from the metastore, and only `Partitioning.store(client.cluster.meta)` puts it there. | `src/disco/client.py`, `partitioning.py` | owner: "Right after 01", a small requirement of its own |

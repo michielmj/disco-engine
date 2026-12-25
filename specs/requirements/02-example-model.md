@@ -1,8 +1,8 @@
 # 02: The example model simulates a working supply chain
 
-**Status: draft for the product owner's approval, 2026-12-23, revision 2.**
-- **Next:** the owner's approval. Nothing is briefed until then.
-- **Once approved,** this document wins wherever it and a brief disagree.
+**Status: approved by the product owner, 2026-12-23 ("I merged PR 70"),
+revision 2.**
+- This document wins wherever it and a brief disagree.
 - **Revision 2** (2026-12-23), after review round 1 ("ready after fixes", 6
   blocking points, all processed): goods are balanced per supply lane, not
   only per point (rule 1); the no-loops test compares exact copies (rule 8);
