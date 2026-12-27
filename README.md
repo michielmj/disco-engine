@@ -142,8 +142,9 @@ the interface.
 | An `Event` | `sender_node`, `sender_simproc`, `epoch`, `data`, `headers` |
 | `self.data` | `vertex_data(columns)` (indexed by vertex number), `simproc(name)`, `num_vertices`, `node_name`, `by_node(vertices)`, `incidence_matrix`, `partitioning.node_indices` |
 | `self.data.simproc(name)` | `outbound_map()`, `inbound_map()`, `outbound_edge_data(columns)`, `inbound_edge_data(columns)` (indexed by `source_index`, `target_index`) |
-| A graph | `vertices` (vertex number to key), `num_vertices`, `scenario_id` |
-| A partitioning | `partitioning_id`, `num_partitions`, `store(...)` (see below) |
+| A graph | `vertices` (vertex number to key), `num_vertices`, `scenario_id`, `layers` (one matrix per simproc), `get_matrix(layer)` |
+| A partitioner: `SimplePartitioner(graph, model)`, `SpectralClusteringPartitioner(graph, model)` | `partition(n)`, which returns a partitioning |
+| A partitioning | `partitioning_id`, `num_partitions` |
 | A `SessionManager` | `from_settings(settings.database)`, `session()` (commits, or rolls back on an error), `engine` |
 | A `Model` | `orm`, to pass to `db_install` |
 | A status, from `experiment.status`, `client.list_experiments()`, `client.list_replications(expid)` | its `name`: `CREATED`, `SUBMITTED`, `ASSIGNED`, `LOADED`, `INITIALIZED`, `ACTIVE`, `PAUSED`, `FINISHED`, `CANCELED`, `FAILED` |
@@ -156,9 +157,15 @@ on how the partitioner divided the work, because a node addresses other node ins
 ### A run on the server
 
 `Client` cannot yet store a partitioning, and the orchestrator reads it from the metastore. Until disco has a
-public way, store it yourself before you submit:
+public way, store it yourself before you submit. `SimplePartitioner` always makes one partition;
+`SpectralClusteringPartitioner` spreads the nodes over several. This follows the local run above, and needs
+ZooKeeper and a running `disco-server`:
 
 ```python
+from disco import Client, SpectralClusteringPartitioner
+
+partitioning = SpectralClusteringPartitioner(graph, model).partition(2)
+
 with Client.make(settings=settings) as client:
     partitioning.store(client.cluster.meta)  # a workaround: `cluster` is not part of the interface
     experiment = Experiment(
@@ -169,18 +176,20 @@ with Client.make(settings=settings) as client:
 ```
 
 `Client` also offers `get_experiment`, `list_experiments`, `list_replications`, `pause`, `resume`, `cancel`
-and `workers`.
+and `workers`, which returns one entry per worker with its `address`, `state` and `info`.
 
 ### Errors
 
 `DiscoError` covers `TestRunError` and `MetastoreError`; `DiscoRuntimeError` covers `ModelLoadError`,
 `DiscoTimingError` and `NoMoreEventsError`. `ConfigError` and `ModelOrmError` stand alone: there is no one base
-class for all of them.
+class for all of them. disco's more specific exceptions are caught through the ones listed.
 
 You can also meet errors that are not disco's, among them:
 
 - `pydantic.ValidationError`: an invalid `model.yml` or invalid settings;
-- `KeyError`: an unknown experiment or replication, for example from `Client.submit`;
+- `KeyError`: an unknown experiment or replication, for example from `Client.submit`, or a node's
+  `send_event` to a node that is not its successor;
+- `AssertionError`: a node's `wakeup` at an epoch that is not in the future;
 - `RuntimeError`: `Client.submit` of a replication that was already submitted;
 - `ValueError`: an invalid argument or scenario, such as a duration of 0 or `store_graph` of a scenario that
   exists;

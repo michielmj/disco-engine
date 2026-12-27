@@ -8,6 +8,7 @@ here: the rule asks for that.
 
 import os
 import re
+from importlib.metadata import distribution
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -210,3 +211,11 @@ def test_the_commands_take_the_pinned_options(command, argv, options, capsys, mo
     assert set(re.findall(r"(?<![\w-])--?[A-Za-z][\w-]*", help_text)) == options
     if command is disco_main and argv == ["--help"]:
         assert re.findall(r"\{([^}]*)\}", help_text)[0].split(",") == ["server"]
+
+
+def test_the_commands_keep_their_names():
+    entry_points = distribution("disco-engine").entry_points
+    commands = {ep.name: ep for ep in entry_points if ep.group == "console_scripts"}
+
+    assert set(commands) == {"disco", "disco-server"}
+    assert all(callable(ep.load()) for ep in commands.values())

@@ -121,8 +121,10 @@ def write_scenario(
         for table, rows in tables:
             session.execute(delete(table).where(table.c.scenario_id == scenario_id))
             rows = rows.assign(scenario_id=scenario_id)
-            # pandas writes a missing value as NULL.
-            rows.to_sql(table.name, session.connection(), if_exists="append", index=False)
+            # pandas writes a missing value as NULL. It takes the column types from the table: from
+            # the data alone it types an all-empty numeric column as text, which PostgreSQL refuses.
+            types = {column.name: column.type for column in table.columns}
+            rows.to_sql(table.name, session.connection(), if_exists="append", index=False, dtype=types)
 
     graph = graph_from_model(session_manager, scenario_id, model)
     with session_manager.session() as session:
