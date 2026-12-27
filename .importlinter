@@ -53,9 +53,6 @@ source_modules =
     disco.graph.core
 forbidden_modules =
     sqlalchemy
-# Direct imports only: core imports graph_mask, which imports sqlalchemy (a backlog item
-# for the restructuring requirement, recorded in the branch report).
-allow_indirect_imports = True
 
 [importlinter:contract:metastore-is-a-base]
 name = The metastore imports no other disco package than config and exceptions

@@ -1,6 +1,9 @@
 # 0001: The graph-core contract allows indirect imports, until the restructuring
 
-**Status:** accepted, 2026-11-21. Revisit in the restructuring requirement.
+**Status:** superseded, 2026-12-27, by rule 9 of
+`specs/requirements/01-restructuring.md`: mask persistence moved to
+`disco.graph.db`, and the contract forbids indirect imports again.
+Accepted 2026-11-21.
 
 ## Context
 

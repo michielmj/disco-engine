@@ -1479,12 +1479,15 @@ The focus is on four modules:
 
 - `disco.graph.core` — in-memory `Graph` representation (DB‑agnostic).
 - `disco.graph.schema` — SQLAlchemy table metadata under the `graph` schema.
-- `disco.graph.db` — utilities to create/delete scenarios and to store/load graphs.
+- `disco.graph.db` — utilities to create/delete scenarios, to store/load graphs and
+  to persist vertex masks.
 - `disco.graph.extract` — helpers to extract model data (Pandas / GraphBLAS) using
   the structural graph plus masks.
 
 `Graph` deliberately does **not** know about SQLAlchemy or the database; the coupling
-is done through the `graph.db`, `graph.extract`, and `graph_mask` helpers.
+is done through the `graph.db` and `graph.extract` helpers. Nothing `graph.core`
+imports, directly or indirectly, imports SQLAlchemy (import contract
+`graph-core-is-database-agnostic`).
 
 
 ### 7.1 Overview and Responsibilities
@@ -1502,7 +1505,7 @@ At a high level:
   - Optional vertex **labels** are stored in a sparse boolean matrix
     (`vertex × label_id`).
   - An optional **mask** is a `Vector[BOOL]` over vertices, wrapped in a
-    `GraphMask` to support persistence.
+    `GraphMask`, which `graph.db` can persist.
 
 - The **relational schema** under `graph.*` stores structural information and
   the index↔key mapping:
@@ -1641,8 +1644,8 @@ updated_at    TIMESTAMP NOT NULL
   store naive UTC: a timezone-aware value would shift or break that
   comparison and delete live masks.
 
-`GraphMask` is responsible for populating and maintaining this table; it is used
-from `graph.extract` and other higher‑level helpers.
+`graph.db` is responsible for populating and maintaining this table (7.4.3);
+`graph.extract` calls it before a masked query.
 
 
 ### 7.3 Core Graph Representation (`disco.graph.core`)
@@ -1675,7 +1678,7 @@ Key fields (via `__slots__`):
 - `_vertices: np.ndarray | None` — 1‑D array of vertex keys (`object` dtype),
   where position `i` holds the model key for vertex `i`.  `None` when not
   yet attached.
-- `_mask: GraphMask | None` — optional persisted vertex mask wrapper.
+- `_mask: GraphMask | None` — optional vertex mask wrapper.
 - `_label_matrix: Matrix[BOOL] | None` — sparse vertex×label matrix.
 - `_label_meta: dict[int, (label_type, label_value)]`.
 - `_labels_by_type: dict[label_type, dict[label_value, label_index]]`.
@@ -1759,8 +1762,9 @@ Masks are represented in `Graph` as:
 
   - Returns the `GraphMask` wrapper (or `None`).
 
-`GraphMask` is responsible for persisting its vector to `graph_vertex_masks`
-via `ensure_persisted(session)`. This is used by `graph.extract` helpers when
+`GraphMask` holds the checked vector, `scenario_id` and `mask_id`, and no
+database code. `graph.db.ensure_mask_persisted(session, mask)` writes its vector
+to `graph_vertex_masks` (7.4.3). The `graph.extract` helpers call it when
 joining filtered subsets of vertices or edges.
 
 #### 7.3.4 Labels and Incremental Labelling
@@ -2072,7 +2076,25 @@ Removes everything for a scenario in the correct dependency order:
 
 Does not commit; transaction boundaries are the caller’s responsibility.
 
-#### 7.4.3 Loading a Graph from the Database
+#### 7.4.3 Mask Persistence
+
+```python
+def ensure_mask_persisted(session: Session, mask: GraphMask) -> None: ...
+def delete_mask(session: Session, mask: GraphMask) -> None: ...
+def cleanup_old_masks(session: Session, max_age_minutes: int = 60) -> None: ...
+def mask_exists_in_db(session: Session, mask: GraphMask) -> bool: ...
+def load_mask_indices(session: Session, scenario_id: int, mask_id: str) -> list[int]: ...
+```
+
+- The first `ensure_mask_persisted` of a `GraphMask` object writes one row per
+  `True` vertex; each later one only updates `updated_at` (naive UTC, 7.2.5).
+  The memory of having written is per object, and a rollback does not reset it
+  (carry-over 35).
+- `delete_mask` does nothing for a mask object that was never written.
+
+None of these commit.
+
+#### 7.4.4 Loading a Graph from the Database
 
 ```python
 def load_graph_for_scenario(session: Session, scenario_id: str) -> Graph:

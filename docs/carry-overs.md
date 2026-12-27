@@ -18,12 +18,15 @@ a first stable release."
 
 | # | Found in | Problem | Where | Priority |
 |---|---|---|---|---|
+| 34 | graph-core-without-database | `get_vertex_numeric_vector` calls `gb.Vector.sparse`, which does not exist: with no vertex rows, or no non-NULL value and `default_value=0.0`, it raises `AttributeError` instead of returning an empty vector. | `src/disco/graph/extract.py`, `get_vertex_numeric_vector` | unset |
+| 35 | graph-core-without-database review | A mask counts as stored before its transaction commits. After a rollback the next use only runs the UPDATE, finds no rows, and a masked extraction can return nothing without an error (the missing rows were reproduced; the path through a node that catches a failed extraction was not run). Older than 01a, which moved the code unchanged. | `src/disco/graph/db.py`, `ensure_mask_persisted` | unset |
+| 36 | graph-core-without-database review | Rows in `graph_vertex_masks` pile up: every node instance writes a mask under a new id, and nothing in `src/` calls `cleanup_old_masks` or `delete_mask`. `mask_exists_in_db` and `load_mask_indices` have no caller either. | `src/disco/graph/db.py`, `src/disco/graph_data.py` | unset |
 
 ## Code that will break, or that can hide a failure
 
 | # | Found in | Problem | Where | Priority |
 |---|---|---|---|---|
-| 16 | graph-defects | `graph_scenarios.created_at` is written with the deprecated `datetime.utcnow()` (item 12 fixed `graph_mask` only). | `src/disco/graph/db.py:252` | unset |
+| 16 | graph-defects | `graph_scenarios.created_at` is written with the deprecated `datetime.utcnow()` (item 12 fixed `graph_mask` only). | `src/disco/graph/db.py`, `store_graph` | unset |
 | 19 | tooling-fixes review | Two guard patterns still backtrack exponentially on repeated options: the initials rule on many `-C`/`-c` git options (22 take 2.2 s), and `INTERPRETER` on many `uv run` options (18 take 24 s). Neither has a realistic trigger. The upstream template has the same patterns. | `.claude/hooks/guard_shell.py` | unset |
 | 27 | graphdata-default-fill review | `SimProcGraphData.inbound_edge_data` annotates `columns` as `Sequence[ColumnElement]`, while `outbound_edge_data` also accepts `Sequence[str]`, and both work with `str` at runtime. `tests/test_graph_data.py` calls it with `str` under a `# type: ignore[operator]` that hides the mismatch, without the comment `.claude/rules/python.md` asks for. | `src/disco/graph_data.py:74`, `tests/test_graph_data.py` | unset |
 
@@ -40,9 +43,9 @@ a first stable release."
 |---|---|---|---|
 | 1 | scaffold-adoption | Restructure the package layout. Breaking changes are allowed (owner, 2026-11-21). | 2 (restructuring) |
 | 2 | scaffold-adoption | Move mypy to `strict = true`; `.claude/rules/python.md` already asks for it. | 3 (after the restructuring) |
-| 3 | scaffold-lint-layering | Move SQLAlchemy out of `graph.graph_mask` and `graph.schema`, then drop `allow_indirect_imports` from the graph-core contract (decision 0001). | with item 1 |
 | 6 | scaffold-lint-layering review | The forbidden contracts in `.importlinter` list their source modules by hand, so a new module is not covered until someone adds it. | 2 (restructuring) |
 | 7 | scaffold-lint-layering | `grpc_ingress` imports `disco.worker` under `TYPE_CHECKING`. There are two import cycles, transports→runtime→router→transports and node→graph_data→model→node, and the top-level modules have no total layering. | with item 1 |
+| 33 | brief for 01a, 2026-12-27 | `src/disco/graph/labels.py` is used by nothing: no module, test or document names its four functions. Delete it, or say what it is for. | unset |
 
 ## The Node interface (owner's decisions of 2026-11-27)
 
