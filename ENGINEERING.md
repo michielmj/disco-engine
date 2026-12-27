@@ -1479,7 +1479,8 @@ The focus is on four modules:
 
 - `disco.graph.core` — in-memory `Graph` representation (DB‑agnostic).
 - `disco.graph.schema` — SQLAlchemy table metadata under the `graph` schema.
-- `disco.graph.db` — utilities to create/delete scenarios and to store/load graphs.
+- `disco.graph.db` — utilities to create/delete scenarios, to store/load graphs and
+  to persist vertex masks.
 - `disco.graph.extract` — helpers to extract model data (Pandas / GraphBLAS) using
   the structural graph plus masks.
 
@@ -1677,7 +1678,7 @@ Key fields (via `__slots__`):
 - `_vertices: np.ndarray | None` — 1‑D array of vertex keys (`object` dtype),
   where position `i` holds the model key for vertex `i`.  `None` when not
   yet attached.
-- `_mask: GraphMask | None` — optional persisted vertex mask wrapper.
+- `_mask: GraphMask | None` — optional vertex mask wrapper.
 - `_label_matrix: Matrix[BOOL] | None` — sparse vertex×label matrix.
 - `_label_meta: dict[int, (label_type, label_value)]`.
 - `_labels_by_type: dict[label_type, dict[label_value, label_index]]`.
@@ -2087,7 +2088,8 @@ def load_mask_indices(session: Session, scenario_id: int, mask_id: str) -> list[
 
 - The first `ensure_mask_persisted` of a `GraphMask` object writes one row per
   `True` vertex; each later one only updates `updated_at` (naive UTC, 7.2.5).
-  The memory of having written is per object.
+  The memory of having written is per object, and a rollback does not reset it
+  (carry-over 35).
 - `delete_mask` does nothing for a mask object that was never written.
 
 None of these commit.

@@ -19,6 +19,8 @@ a first stable release."
 | # | Found in | Problem | Where | Priority |
 |---|---|---|---|---|
 | 34 | graph-core-without-database | `get_vertex_numeric_vector` calls `gb.Vector.sparse`, which does not exist: with no vertex rows, or no non-NULL value and `default_value=0.0`, it raises `AttributeError` instead of returning an empty vector. | `src/disco/graph/extract.py`, `get_vertex_numeric_vector` | unset |
+| 35 | graph-core-without-database review | A mask counts as stored before its transaction commits. After a rollback the next use only runs the UPDATE, finds no rows, and a masked extraction can return nothing without an error (the missing rows were reproduced; the path through a node that catches a failed extraction was not run). Older than 01a, which moved the code unchanged. | `src/disco/graph/db.py`, `ensure_mask_persisted` | unset |
+| 36 | graph-core-without-database review | Rows in `graph_vertex_masks` pile up: every node instance writes a mask under a new id, and nothing in `src/` calls `cleanup_old_masks` or `delete_mask`. `mask_exists_in_db` and `load_mask_indices` have no caller either. | `src/disco/graph/db.py`, `src/disco/graph_data.py` | unset |
 
 ## Code that will break, or that can hide a failure
 

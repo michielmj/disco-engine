@@ -65,7 +65,7 @@ skip on each; the project's `-q -q` prints no totals).
   publishes to PyPI.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32 and 33,
+- Prioritise carry-overs 16, 19, 20, 22–25, 27 and 32–36,
   and the open GitHub issues #20, #22 and #23, which are not in the backlog.
 - Your OK for one line in `CLAUDE.md` § Commands and a note in the run-tests
   skill: the command that runs the example's tests (requirement 02), which
