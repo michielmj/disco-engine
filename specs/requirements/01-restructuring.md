@@ -1,8 +1,7 @@
 # 01: Restructuring: one public interface, a layered package, no technical debt in the layout
 
-**Status: draft for the product owner's approval, 2026-12-25, revision 4.**
-- **Next:** the owner's answer on `df_to_table` (rule 1), then the owner's
-  approval. Nothing is briefed until then.
+**Status: draft for the product owner's approval, 2026-12-27, revision 5.**
+- **Next:** the owner's approval. Nothing is briefed until then.
 - **Once approved,** this document wins wherever it and a brief disagree.
 - **Revision 2** (2026-12-23): the owner's round 2 and 3 answers are worked
   into the rules. The public interface is listed by role (rule 1), the
@@ -18,6 +17,8 @@
   interface comes before the cycle cuts, and each test sits on the branch
   where it can pass. The interface is checked against the example as it
   landed (#71), which adds two names and one question to rule 1.
+- **Revision 5** (2026-12-27): the owner's round 5 answer settles that
+  question, `df_to_table`. No open questions are left.
 
 ## The requirement, in the product owner's words
 
@@ -74,6 +75,12 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
 | 4 | After the restructuring, old and new versions can't read each other's stored state in ZooKeeper. What may the upgrade ask of operators? | "Stop and start clean (Recommended)": operators stop the whole cluster, clear disco's state in ZooKeeper and start the new version. The release notes give the steps. |
 | 4 | Each log line shows the name of the disco module that wrote it, and those names change when modules move. Is this one acceptable? | "Acceptable, note it (Recommended)": log lines show the new module names, and the release notes say so. |
 | 4 | An Experimentor who wants a run on the server has to store the partitioning first, and disco has no public function for that. When should this be solved? | "Right after 01 (Recommended)": a small requirement of its own directly after the restructuring. Until then the README documents the workaround. |
+
+Round 5, 2026-12-27, after the check against the example as it landed:
+
+| Round | Question | Answer |
+|---|---|---|
+| 5 | The example uses the helper `df_to_table` to write its scenario tables from pandas data frames. Does it stay internal (recommended), so that the example writes its rows itself with pandas and SQLAlchemy, or does it become public? | "Keep it internal" |
 
 **What exists today** (surveyed 2026-11-27, at `staging` `c6364f7`; `src/`,
 `pyproject.toml` and `.importlinter` are unchanged at `1849e9d`, 2026-12-23):
@@ -169,11 +176,13 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
      needs. `DatabaseSettings` is what a script needs to state its database in
      Python, and `Model` is the type of what `load_model` returns; the example
      uses both.
-   - **Open, for the owner: `df_to_table`.** The example writes its scenario
-     tables with this helper of `disco.database`. Proposed: it stays internal,
-     following the owner's "Loading data in a database is outside the scope of
-     disco-engine" (`docs/users.md`), and the example writes its rows itself
-     with pandas and SQLAlchemy.
+   - **`df_to_table` stays internal** (owner): "Loading data in a database is
+     outside the scope of disco-engine" (`docs/users.md`). The example, which
+     writes its scenario tables with this helper today, writes its rows itself
+     with pandas and SQLAlchemy, and the tables hold the same rows as before.
+     Its test that reads the internal edges table
+     (`disco.graph.schema.edges`) checks the stored graph through
+     `load_graph_for_scenario` instead *(architect)*.
    - **`disco.graph`** holds the scenario functions only:
      `create_graph_schema`, `store_graph` and `load_graph_for_scenario`
      (owner). The other names exported today become internal.
@@ -214,7 +223,8 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
 3. **Old import paths stop working in the restructuring release** (owner).
    No compatibility shims or deprecation warnings. The README gets a table
    from every import path the example model, the README and `ENGINEERING.md`
-   used to its replacement, as those paths were before 01a. A test shows that
+   used to its replacement, as those paths were before 01a; a name without
+   one, such as `df_to_table`, is listed as internal. A test shows that
    each old import in that table fails, by name (`from disco.model import
    load_model`) and not only by module, the names dropped from `disco.graph`
    included.
@@ -233,9 +243,10 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
    does not change what any function does. The whole suite passes with test
    changes limited to import paths, plus tests for the new rules. Where rule 9
    moves the persistence of graph masks out of `GraphMask`, the tests that
-   call it call its new place. An error message that names a moved path names
-   the public one instead (`model/loader.py:153` says "disco.node.Node"). A
-   test whose assertions change for any other reason is a finding.
+   call it call its new place, and the example changes as rule 1 says. An
+   error message that names a moved path names the public one instead
+   (`model/loader.py:153` says "disco.node.Node"). A test whose assertions
+   change for any other reason is a finding.
    Decision 0002 applies: nothing is re-implemented on the way.
 6. **No import cycles** *(architect)*, closing carry-over 7. There is no
    cycle between modules, nor between sibling packages at any level, counting
@@ -313,8 +324,9 @@ Round 4, 2026-12-23, after review round 2 (the option chosen):
   documents the workaround, `partitioning.store(client.cluster.meta)`.
 - The Node interface (carry-overs 28–30): worked out with the owner first.
 - What the example simulates (requirement 02, landed in #71). Only its
-  imports change here, on 01b. Its `disco-engine` floor is raised in the
-  release that has the public interface, once that number is known.
+  imports, how it writes its scenario rows and how one test reads the stored
+  graph (rule 1) change here, on 01b. Its `disco-engine` floor is raised in
+  the release that has the public interface, once that number is known.
 
 ## How the work is split *(architect)*
 
