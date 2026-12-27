@@ -56,8 +56,8 @@ _MODULE_OF = {
     "Event": ".node",
     "Experiment": ".experiments",
     "MetastoreError": ".metastore.store",
-    "Model": ".model",
-    "ModelLoadError": ".model",
+    "Model": ".model_loader",
+    "ModelLoadError": ".model_loader",
     "ModelOrmError": ".model",
     "NoMoreEventsError": ".simproc",
     "Node": ".node",
@@ -69,7 +69,7 @@ _MODULE_OF = {
     "db_install": ".model",
     "get_settings": ".config",
     "graph_from_model": ".graph_factory",
-    "load_model": ".model",
+    "load_model": ".model_loader",
 }
 
 

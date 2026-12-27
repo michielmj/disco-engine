@@ -8,13 +8,13 @@ import pytest
 import sqlalchemy as sa
 import yaml
 
-from disco.model.loader import (
+from disco.model.orm import db_install, db_validate
+from disco.model_loader import (
     ModelLoadError,
     load_model_from_entrypoint,
     load_model_from_package,
     load_model_from_path,
 )
-from disco.model.orm import db_install, db_validate
 
 try:
     import importlib.metadata as im
@@ -255,7 +255,7 @@ def test_load_model_from_entrypoint_strict_contract_success(tmp_path, monkeypatc
 
     ep = im.EntryPoint(name="test_model", value="epmod:model_package", group="disco.models")
 
-    import disco.model.loader as loader
+    import disco.model_loader as loader
 
     monkeypatch.setattr(loader, "discover_model_entrypoints", lambda group="disco.models": {"test_model": ep})
 
@@ -287,7 +287,7 @@ def test_load_model_from_entrypoint_strict_contract_rejects_non_str(tmp_path, mo
 
     ep = im.EntryPoint(name="bad_model", value="epmod2:model_package", group="disco.models")
 
-    import disco.model.loader as loader
+    import disco.model_loader as loader
 
     monkeypatch.setattr(loader, "discover_model_entrypoints", lambda group="disco.models": {"bad_model": ep})
 

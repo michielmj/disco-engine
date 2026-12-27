@@ -18,7 +18,7 @@ from .exceptions import DiscoError
 from .experiments import Experiment, ExperimentStatus
 from .graph import Graph
 from .graph_data import GraphData
-from .model import Model, load_model
+from .model_loader import Model, load_model
 from .partitioner import SimplePartitioner
 from .partitioning import Partitioning
 from .router import Router

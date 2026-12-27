@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ..envelopes import EventEnvelope, PromiseEnvelope
+from .envelopes import EventEnvelope, PromiseEnvelope
 
 
 class Transport(Protocol):

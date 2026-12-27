@@ -12,11 +12,11 @@ from .exceptions import DiscoRuntimeError as DiscoRuntimeError
 from .experiments import Experiment as Experiment
 from .graph_factory import graph_from_model as graph_from_model
 from .metastore.store import MetastoreError as MetastoreError
-from .model import Model as Model
-from .model import ModelLoadError as ModelLoadError
 from .model import ModelOrmError as ModelOrmError
 from .model import db_install as db_install
-from .model import load_model as load_model
+from .model_loader import Model as Model
+from .model_loader import ModelLoadError as ModelLoadError
+from .model_loader import load_model as load_model
 from .node import Event as Event
 from .node import Node as Node
 from .partitioner import SimplePartitioner as SimplePartitioner

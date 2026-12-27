@@ -48,7 +48,6 @@ a first stable release."
 | 1 | scaffold-adoption | Restructure the package layout. Breaking changes are allowed (owner, 2026-11-21). | 2 (restructuring) |
 | 2 | scaffold-adoption | Move mypy to `strict = true`; `.claude/rules/python.md` already asks for it. | 3 (after the restructuring) |
 | 6 | scaffold-lint-layering review | The forbidden contracts in `.importlinter` list their source modules by hand, so a new module is not covered until someone adds it. | 2 (restructuring) |
-| 7 | scaffold-lint-layering | `grpc_ingress` imports `disco.worker` under `TYPE_CHECKING`. There are two import cycles, transports→runtime→router→transports and node→graph_data→model→node, and the top-level modules have no total layering. | with item 1 |
 | 33 | brief for 01a, 2026-12-27 | `src/disco/graph/labels.py` is used by nothing: no module, test or document names its four functions. Delete it, or say what it is for. | unset |
 
 ## The Node interface (owner's decisions of 2026-11-27)

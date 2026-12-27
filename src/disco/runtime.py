@@ -33,7 +33,7 @@ from tools.mp_logging import getLogger
 from .envelopes import EventEnvelope, PromiseEnvelope
 from .exceptions import DiscoRuntimeError
 from .graph_data import GraphData
-from .model import Model
+from .model_loader import Model
 from .node import Node, NodeRuntimeLike, NodeStatus
 from .partitioning import NodeInstanceSpec, Partitioning
 from .router import Router

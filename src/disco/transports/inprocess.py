@@ -9,7 +9,7 @@ from tools.mp_logging import getLogger
 
 from ..envelopes import EventEnvelope, PromiseEnvelope
 from ..runtime import NodeRuntime
-from .base import Transport
+from ..transport_protocol import Transport
 
 logger = getLogger(__name__)
 

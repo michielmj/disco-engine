@@ -16,8 +16,8 @@ from disco.database import DbHandle
 from disco.exceptions import DiscoRuntimeError
 from disco.node import Node, NodeRuntimeLike
 
-from .orm import ModelOrmError, OrmBundle, build_orm_bundle
-from .spec import ModelSpec
+from .model.orm import ModelOrmError, OrmBundle, build_orm_bundle
+from .model.spec import ModelSpec
 
 
 class ModelLoadError(DiscoRuntimeError):
@@ -144,10 +144,7 @@ def _import_node_class(ref: str) -> type:
 def _validate_node_subclass(node_cls: type) -> type[Node]:
     """
     Validate class derives from disco.node.Node.
-    (Import locally to avoid circular import.)
     """
-    from disco.node import Node  # local import avoids circular import at import-time
-
     if not issubclass(node_cls, Node):
         raise ModelLoadError(
             f"Node class '{node_cls.__module__}.{node_cls.__qualname__}' must subclass disco.node.Node"

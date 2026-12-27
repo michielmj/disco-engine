@@ -7,7 +7,7 @@ from tools.mp_logging import getLogger
 
 from .envelopes import EventEnvelope, PromiseEnvelope
 from .exceptions import DiscoRuntimeError
-from .transports.base import Transport  # Protocol
+from .transport_protocol import Transport  # Protocol
 
 logger = getLogger(__name__)
 

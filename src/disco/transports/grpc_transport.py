@@ -40,7 +40,7 @@ from tools.mp_logging import getLogger
 from ..cluster import Cluster, WorkerState
 from ..config import GrpcSettings
 from ..envelopes import EventEnvelope, PromiseEnvelope
-from .base import Transport
+from ..transport_protocol import Transport
 from .proto import transport_pb2, transport_pb2_grpc  # generated from transport.proto
 
 logger = getLogger(__name__)

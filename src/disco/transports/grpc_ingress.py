@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from concurrent import futures
 from multiprocessing import Queue
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 import grpc
 from tools.mp_logging import getLogger
@@ -27,10 +27,17 @@ from ..config import GrpcSettings
 from .ipc_messages import IPCEventMsg, IPCPromiseMsg
 from .proto import transport_pb2, transport_pb2_grpc
 
-if TYPE_CHECKING:
-    from ..worker import Worker
-
 logger = getLogger(__name__)
+
+
+class IngressWorker(Protocol):
+    """What the ingress uses of the worker it receives for."""
+
+    @property
+    def state(self) -> WorkerState: ...
+
+    @property
+    def address(self) -> str: ...
 
 
 class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
@@ -49,7 +56,7 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
 
     def __init__(
         self,
-        worker: Worker,
+        worker: IngressWorker,
         event_queue: Queue[IPCEventMsg],
         promise_queue: Queue[IPCPromiseMsg],
     ) -> None:
@@ -196,7 +203,7 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
 
 
 def start_grpc_server(
-    worker: Worker,
+    worker: IngressWorker,
     event_queue: Queue[IPCEventMsg],
     promise_queue: Queue[IPCPromiseMsg],
     settings: GrpcSettings,

@@ -28,8 +28,8 @@ INTERFACE = {
     "Event": "disco.node",
     "Experiment": "disco.experiments",
     "MetastoreError": "disco.metastore.store",
-    "Model": "disco.model",
-    "ModelLoadError": "disco.model",
+    "Model": "disco.model_loader",
+    "ModelLoadError": "disco.model_loader",
     "ModelOrmError": "disco.model",
     "NoMoreEventsError": "disco.simproc",
     "Node": "disco.node",
@@ -42,7 +42,7 @@ INTERFACE = {
     "db_install": "disco.model",
     "get_settings": "disco.config",
     "graph_from_model": "disco.graph_factory",
-    "load_model": "disco.model",
+    "load_model": "disco.model_loader",
 }
 SCENARIO_FUNCTIONS = {"create_graph_schema", "load_graph_for_scenario", "store_graph"}
 
