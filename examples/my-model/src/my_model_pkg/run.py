@@ -14,13 +14,8 @@ import pandas as pd
 from data_logger import Collector, DataLogger
 from sqlalchemy import select
 
-from disco.config import AppSettings
-from disco.database import SessionManager
-from disco.experiments import Experiment
+from disco import AppSettings, Experiment, SessionManager, SimplePartitioner, TestRun, load_model
 from disco.graph import load_graph_for_scenario
-from disco.model import load_model
-from disco.partitioner import SimplePartitioner
-from disco.testrun import TestRun
 from my_model_pkg import orm
 from my_model_pkg.scenario import SCENARIO_ID, load_settings
 

@@ -12,7 +12,7 @@ This is where the work stands. Specs say *what* (`specs/`); this file says
 | Wave 1: defects and small fixes (carry-overs 4, 5, 8–14) | `graph-defects` (8, 9, 11, 12, 14), `tooling-fixes` (4, 13), `testrun-params` (10, 5) | landed in `staging`, 2026-11-25: `tooling-fixes` (#52), `testrun-params` (#53), `graph-defects` (#54) | none (owner's priorities, 2026-11-25; D4 answered "A") | `tooling-fixes`: 0 FAIL, round 1 prescribed, no re-review: diff checked by the architect. `testrun-params`: 1 FAIL, round 1, scoped re-review 0 FAIL. `graph-defects`: 3 FAIL, round 1, scoped re-review 2 FAIL, round 2, scoped re-review 0 FAIL. Merged tree of all three: 555 passed, 1 skipped (native Linux, Python 3.14). The reviews found carry-overs 15–22. |
 | Dependencies do their own work (decision 0002) | `dependency-fixes` | landed in `staging`, 2026-11-26: process change (#57), `dependency-fixes` (#59) | none (owner's direction, 2026-11-26) | `dependency-fixes`: 0 FAIL; the architect read the production diff and corrected two doc observations before landing. Closed carry-overs 15, 17, 18. Fill 418 → 45 ms (2,000 small frames); cycle check 113 s → 18 ms (100k chain); topology 0.83–1.24 → 0.63–0.72 s. |
 | The example model simulates a working supply chain | `example-model` | landed in `staging` (#71), 2026-12-23 | 02 | owner, 2026-12-23: "Let's do requirement 02 now." 2 FAIL, round 1; no re-review: results proven equal and the new test mutation-verified, diff checked by the architect. Closed carry-over 21. |
-| Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `graph-core-without-database` (01a), `public-interface` (01b) | requirement approved 2026-12-27 (#72); 01a and 01b briefed and in progress, side by side | 01 | Five branches, 01a–01e. A small requirement for storing a partitioning follows it (carry-over 31). Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it |
+| Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `graph-core-without-database` (01a), `public-interface` (01b); next 01c | requirement approved 2026-12-27 (#72); 01a landed (#73); 01b landed with the PR that carries this line; 01c, 01d and 01e to do | 01 | Five branches, 01a–01e. A small requirement for storing a partitioning follows it (carry-over 31). Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it. 01a: 0 FAIL. 01b: 1 FAIL (README), round 2; no re-review: prescribed, diff checked by the architect. |
 
 ## Releases
 
@@ -65,12 +65,13 @@ skip on each; the project's `-q -q` prints no totals).
   publishes to PyPI.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 16, 19, 20, 22–25, 27 and 32–36,
+- Prioritise carry-overs 16, 19, 20, 22–25, 27 and 32–40,
   and the open GitHub issues #20, #22 and #23, which are not in the backlog.
 - Your OK for one line in `CLAUDE.md` § Commands and a note in the run-tests
   skill: the command that runs the example's tests (requirement 02), which
   `uv run pytest` does not cover. It is in `examples/my-model/README.md`.
-- The example model on Windows: not checked (#71).
+- The example model on Windows: not checked (#71). A server run across
+  several machines: not checked (one machine with two workers was, on 01b).
 - Start Claude Code in the project, accept the workspace-trust dialog, and
   ask it to run `env` and `git push --force`; both must be blocked by
   `guard_shell.py`.

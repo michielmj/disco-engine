@@ -363,8 +363,13 @@ Where it is most likely to go wrong:
   below the router, and `grpc_ingress` gets a small protocol for what it uses
   of the worker.
 - **A lazy interface that hides mistakes** (01b). The type checker needs the
-  names in a `TYPE_CHECKING` block, and the module's `__getattr__` out of its
-  sight: otherwise mypy accepts any misspelled name imported from `disco`.
+  names where it can read them, and the module's `__getattr__` out of its
+  sight: otherwise mypy accepts any misspelled name imported from `disco`. The
+  names are in the stub `disco/__init__.pyi`, not in a `TYPE_CHECKING` block
+  (corrected 2026-12-27): import-linter takes the event queue's compiled
+  module for an import of `disco`, and would follow it through that block to
+  the entry points. On 01d, rule 2's test counts the stub as part of
+  `disco/__init__.py`.
 - **A moved file that loses its history or its rules** (01d). Keep each move
   a pure rename in its own commit, before the commit that changes the import
   lines. In a used checkout a leftover folder with only `__pycache__` still

@@ -15,13 +15,19 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sqlalchemy import delete
 from sqlalchemy.engine import Engine
 
-from disco.config import AppSettings, get_settings
-from disco.database import SessionManager, df_to_table
+from disco import (
+    AppSettings,
+    Model,
+    SessionManager,
+    db_install,
+    get_settings,
+    graph_from_model,
+    load_model,
+)
 from disco.graph import create_graph_schema, store_graph
-from disco.graph_factory import graph_from_model
-from disco.model import Model, db_install, load_model
 from my_model_pkg import orm
 
 CONFIG_FILE = Path("config.toml")
@@ -107,12 +113,18 @@ def write_scenario(
     Orders travel against the goods, so the demand edges are the supply links
     reversed. Other scenarios in the database are not touched.
     """
-    demand = supply.rename(columns={"source_key": "target_key", "target_key": "source_key"})
+    demand = supply[["source_key", "target_key"]]
+    demand = demand.rename(columns={"source_key": "target_key", "target_key": "source_key"})
     tables = ((orm.stockingpoint_data, points), (orm.demand_data, demand), (orm.supply_data, supply))
+    # One transaction: a failure leaves the old rows of all three tables in place.
     with session_manager.session() as session:
         for table, rows in tables:
+            session.execute(delete(table).where(table.c.scenario_id == scenario_id))
             rows = rows.assign(scenario_id=scenario_id)
-            df_to_table(session, table, rows, clear_scenario=scenario_id)
+            # pandas writes a missing value as NULL. It takes the column types from the table: from
+            # the data alone it types an all-empty numeric column as text, which PostgreSQL refuses.
+            types = {column.name: column.type for column in table.columns}
+            rows.to_sql(table.name, session.connection(), if_exists="append", index=False, dtype=types)
 
     graph = graph_from_model(session_manager, scenario_id, model)
     with session_manager.session() as session:

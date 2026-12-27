@@ -41,6 +41,16 @@ The engineering spec is organized around these responsibilities:
 - **Chapter 9+** - Core simulation runtime blocks: EventQueue, SimProc, NodeRuntime
 This spec focuses on architectural contracts and invariants rather than specific simulation models. Different simulation engines (domains, models) should be able to sit on top of the same core without changing the infrastructure components.
 
+### 1.1 The public interface
+
+Model authors and experimentors use disco through two places: the names in `disco.__all__`, and the scenario functions of `disco.graph` (`create_graph_schema`, `store_graph`, `load_graph_for_scenario`; the subpackage still exports more). `README.md` lists them by role, with what users may rely on of the objects they hand out. Operators import nothing.
+
+- A name may be added when a role needs it; none is removed without the owner.
+- Each name of `disco` is loaded when it is first used. Importing `disco`, and so starting `disco` or `disco-server`, loads none of graphblas, scipy, scikit-learn, pandas, SQLAlchemy, grpc and kazoo.
+- Type checkers see the real types of the names, and reject a name that does not exist: they read them from the stub `disco/__init__.pyi`, which ships in the wheel.
+- No module in `disco` imports `disco` itself, or a name of it other than a submodule, `import disco.x` included. A test checks this: import-linter does not read the stub, so its contracts do not see what such a module would reach.
+- The example model, its tests included, uses nothing else.
+
 ---
 
 ## 2. Concepts & Terminology
