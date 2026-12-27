@@ -60,18 +60,19 @@ def test_disco_offers_exactly_these_names():
 
 
 def test_the_type_checker_reads_the_names_that_are_loaded():
-    tree = ast.parse(Path(disco.__file__).read_text(encoding="utf-8"))
-    [block] = [
-        node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING"
-    ]
+    stub = Path(disco.__file__).with_suffix(".pyi")
+    tree = ast.parse(stub.read_text(encoding="utf-8"))
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)]
 
-    checked = {alias.name: "." + node.module for node in block.body for alias in node.names}
+    stubbed = {alias.name: "." + node.module for node in imports for alias in node.names}
+    declared = {node.target.id for node in tree.body if isinstance(node, ast.AnnAssign)}
 
-    assert checked == disco._MODULE_OF
-    assert set(checked) == set(disco.__all__) - {"__version__"}
-    # A __getattr__ the type checker sees would make it accept any name.
-    functions = [node for node in [*tree.body, *block.body] if isinstance(node, ast.FunctionDef)]
-    assert functions == []
+    assert stubbed == disco._MODULE_OF
+    assert set(stubbed) | declared == set(disco.__all__)
+    # Only "x as x" is a re-export to a type checker.
+    assert all(alias.asname == alias.name for node in imports for alias in node.names)
+    # With a __getattr__ the type checker would accept any name.
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "__getattr__"]
 
 
 def test_an_unknown_name_is_an_error_and_a_failed_load_is_not_one(monkeypatch):
@@ -117,6 +118,46 @@ def test_the_example_imports_only_the_public_interface():
         str(file.relative_to(example)): imports
         for file in files
         if (imports := outside_the_interface(file.read_text(encoding="utf-8")))
+    }
+
+    assert found == {}
+
+
+def imports_of_disco_itself(source: str, package: list[str], submodules: set[str]) -> list[str]:
+    """
+    The imports in ``source``, a module of ``package``, that reach the names of
+    ``disco`` itself. Importing a submodule through it (``from disco import
+    config``) is not one.
+    """
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            # "import disco.x" binds "disco" too, and with it every public name.
+            found += [f"import {a.name}" for a in node.names if a.name.split(".")[0] == "disco"]
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            target = ".".join(base + ([node.module] if node.module else []))
+            if target == "disco":
+                found += [f"from disco import {a.name}" for a in node.names if a.name not in submodules]
+    return found
+
+
+def test_no_module_of_disco_imports_from_disco_itself():
+    root = Path(disco.__file__).parent
+    submodules = {p.stem for p in root.glob("*.py")} | {p.parent.name for p in root.glob("*/__init__.py")}
+    files = [f for f in root.rglob("*.py") if f != root / "__init__.py"]
+    assert files
+
+    found = {
+        str(file.relative_to(root)): imports
+        for file in files
+        if (
+            imports := imports_of_disco_itself(
+                file.read_text(encoding="utf-8"),
+                ["disco", *file.relative_to(root).parts[:-1]],
+                submodules - {"__init__"},
+            )
+        )
     }
 
     assert found == {}
