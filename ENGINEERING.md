@@ -1006,7 +1006,8 @@ These are mainly for diagnostics, tests, and debugging tools.
 
 ### 6.4 Transport Interface
 
-All transports implement a common protocol (defined in `transports.base`):
+All transports implement a common protocol (defined in `disco.transport_protocol`, below the Router, so that
+the Router depends on no transport implementation):
 
 ```python
 class Transport(Protocol):
@@ -1439,13 +1440,15 @@ Key points:
 - It performs minimal transformation: protobuf messages → IPC message types.
 - `repid` is copied verbatim from the protobuf messages into `IPCEventMsg` and
   `IPCPromiseMsg`.
-- Ingress acceptance is not gated by worker state here; state gating and
-  delivery prioritization are handled by the local worker and its runner loop
-  when draining the ingress queues.
+- Ingress is accepted only while the worker is READY, ACTIVE or PAUSED; in any
+  other state the call is aborted with `FAILED_PRECONDITION`. Delivery
+  prioritization is handled by the local worker and its runner loop when
+  draining the ingress queues.
 
 #### 6.8.2 Server Bootstrap
 
-A helper function starts the gRPC server for a worker:
+A helper function starts the gRPC server for a worker. The ingress does not import the Worker: `worker` is anything
+with a `state` and an `address` (`IngressWorker` in `grpc_ingress`).
 
 ```python
 def start_grpc_server(
@@ -2370,19 +2373,24 @@ robust storage, querying, and integration with relational model data.
 
 ## 8. Model
 
-This chapter specifies the **disco.model** subpackage: how simulation *models* (node implementations + model metadata)
+This chapter specifies the **disco.model** subpackage and the loader, `disco.model_loader`: how simulation *models* (node implementations + model metadata)
 are packaged, discovered, validated, and loaded at runtime.
 
 A **Model** defines **types** (simprocs and node types). It does **not** define the scenario instance.
 The **Scenario** lives in the database and defines the **Layered DAG instance** (vertices and edges) and stores
 scenario-specific node/edge data rows.
 
+The loader is `disco.model_loader`, above `disco.model`, because it imports the Node classes and `Node` depends on
+(through `GraphData`) the model itself. `disco.model` holds the specification, the tables, and a read-only protocol
+also named `Model`, with `spec` and `orm`: what the graph data, the graph factory, partitioning and the
+partitioners take.
+
 In addition, the Model subsystem attaches a **SQLAlchemy table model** (“ORM bundle”) so that core components
 (Graph, scenario readers, etc.) can access node and edge data via SQLAlchemy `Table` objects in a consistent way.
 
 ### 8.1 Purpose and scope
 
-The Model subpackage provides:
+The Model subpackage and the loader provide:
 
 - A **validated schema** for `model.yml` using **Pydantic** (v2).
 - A **loader** that discovers and loads models as **Python packages** (recommended), while also supporting a
@@ -2582,7 +2590,7 @@ Two modes are supported:
 
 ### 8.5 Runtime Model object
 
-The loader produces a runtime `Model`:
+The loader produces a runtime `Model` (`disco.model_loader.Model`, which `disco` exports as `disco.Model`):
 
 - `Model.spec`: the validated `ModelSpec` (all model.yml metadata)
 - `Model.node_classes`: mapping from node type name to imported Python class

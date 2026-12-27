@@ -13,7 +13,7 @@ from tools.mp_logging import getLogger
 
 from ..cluster import Cluster
 from ..envelopes import EventEnvelope, PromiseEnvelope
-from .base import Transport
+from ..transport_protocol import Transport
 from .ipc_messages import IPCEventMsg, IPCPromiseMsg
 
 logger = getLogger(__name__)

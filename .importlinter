@@ -3,10 +3,8 @@
 # (CLAUDE.md). These contracts describe the layering disco already has; every
 # one holds today.
 #
-# What disco does NOT have yet is a strict top-to-bottom layering: node <->
-# graph_data <-> model and transports <-> runtime import each other, and
-# transports.grpc_ingress imports `worker` for type checking. Those belong to
-# the restructuring requirement, not to a contract here.
+# What disco does NOT have yet is a strict top-to-bottom layering of its
+# top-level modules. That belongs to the restructuring requirement.
 
 [importlinter]
 root_package = disco
@@ -31,6 +29,7 @@ source_modules =
     disco.helpers
     disco.metastore
     disco.model
+    disco.model_loader
     disco.node
     disco.orchestrator
     disco.partitioner
@@ -40,6 +39,7 @@ source_modules =
     disco.server
     disco.simproc
     disco.testrun
+    disco.transport_protocol
     disco.transports
     disco.worker
 forbidden_modules =
@@ -73,6 +73,7 @@ forbidden_modules =
     disco.graph_factory
     disco.helpers
     disco.model
+    disco.model_loader
     disco.node
     disco.orchestrator
     disco.partitioner
@@ -82,6 +83,7 @@ forbidden_modules =
     disco.server
     disco.simproc
     disco.testrun
+    disco.transport_protocol
     disco.transports
     disco.worker
 
@@ -103,6 +105,7 @@ forbidden_modules =
     disco.graph_factory
     disco.metastore
     disco.model
+    disco.model_loader
     disco.node
     disco.orchestrator
     disco.partitioner
@@ -112,6 +115,7 @@ forbidden_modules =
     disco.server
     disco.simproc
     disco.testrun
+    disco.transport_protocol
     disco.transports
     disco.worker
 
@@ -119,6 +123,7 @@ forbidden_modules =
 name = Transports, router and simproc import no orchestrator, server, client or CLI
 type = forbidden
 source_modules =
+    disco.transport_protocol
     disco.transports
     disco.router
     disco.simproc
@@ -150,6 +155,7 @@ source_modules =
     disco.helpers
     disco.metastore
     disco.model
+    disco.model_loader
     disco.node
     disco.orchestrator
     disco.partitioner
@@ -159,6 +165,7 @@ source_modules =
     disco.server
     disco.simproc
     disco.testrun
+    disco.transport_protocol
     disco.worker
 forbidden_modules =
     grpc
@@ -182,6 +189,7 @@ source_modules =
     disco.graph_factory
     disco.helpers
     disco.model
+    disco.model_loader
     disco.node
     disco.orchestrator
     disco.partitioner
@@ -191,6 +199,7 @@ source_modules =
     disco.server
     disco.simproc
     disco.testrun
+    disco.transport_protocol
     disco.transports
     disco.worker
 forbidden_modules =
@@ -206,3 +215,9 @@ layers =
     disco.orchestrator | disco.worker
     disco.cluster
     disco.metastore
+
+[importlinter:contract:no-import-cycles]
+name = No module or package of disco imports in a circle
+type = acyclic_siblings
+ancestors =
+    disco

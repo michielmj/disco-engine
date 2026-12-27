@@ -1,7 +1,1 @@
-"""Transport interfaces and implementations."""
-
-from __future__ import annotations
-
-from .base import Transport
-
-__all__ = ["Transport"]
+"""Transport implementations. The protocol they satisfy is ``disco.transport_protocol``."""

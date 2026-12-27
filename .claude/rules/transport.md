@@ -3,6 +3,7 @@ paths:
   - "src/disco/router.py"
   - "src/disco/envelopes.py"
   - "src/disco/transports/**"
+  - "src/disco/transport_protocol.py"
   - "tests/test_routing.py"
   - "tests/test_*transport*.py"
 ---
@@ -19,7 +20,7 @@ Transports are long-lived: constructed once per Worker, reused across runs.
 Do NOT add per-message connection/channel setup — channels are cached in
 `_get_or_create_endpoint(addr)`.
 
-## Transport interface (transports.base)
+## Transport interface (disco.transport_protocol)
 ```python
 class Transport(Protocol):
     def handles_node(self, repid: str, node: str) -> bool: ...

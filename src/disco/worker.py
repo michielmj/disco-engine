@@ -23,7 +23,7 @@ from .exceptions import DiscoError, DiscoRuntimeError
 from .experiments import Experiment, ExperimentStatus, ExperimentStore
 from .graph import Graph, load_graph_for_scenario
 from .graph_data import GraphData
-from .model import Model, load_model
+from .model_loader import Model, load_model
 from .partitioning import NodeInstanceSpec, Partitioning, PartitioningCorruptError, PartitioningNotFoundError
 from .router import Router
 from .runtime import NodeRuntime

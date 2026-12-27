@@ -5,26 +5,14 @@ Model loading and specification utilities.
 
 This subpackage provides:
 - Pydantic-based parsing/validation of `model.yml` (ModelSpec)
-- Loading models from:
-  - installed Python packages
-  - entry points (group: "disco.models") with a STRICT contract:
-      entry point callable MUST return a package name string
-  - a local dev folder (fallback)
+- The SQLAlchemy tables of a model (the ORM bundle)
+- `Model`, the read-only view of a loaded model: its spec and tables
 
-The loaded runtime object is `Model` (validated spec + imported Node classes + attached ORM bundle).
+Loading a model is `disco.model_loader`, above this package, because it imports the Node classes.
 """
 
 from __future__ import annotations
 
-from .loader import (
-    Model,
-    ModelLoadError,
-    discover_model_entrypoints,
-    load_model,
-    load_model_from_entrypoint,
-    load_model_from_package,
-    load_model_from_path,
-)
 from .orm import (
     ModelOrmError,
     ModelOrmLoadError,
@@ -34,11 +22,11 @@ from .orm import (
     db_install,
     db_validate,
 )
+from .protocol import Model
 from .spec import ModelSpec, NodeTypeSpec
 
 __all__ = [
     "Model",
-    "ModelLoadError",
     "ModelOrmError",
     "ModelOrmLoadError",
     "ModelOrmValidationError",
@@ -48,9 +36,4 @@ __all__ = [
     "build_orm_bundle",
     "db_install",
     "db_validate",
-    "discover_model_entrypoints",
-    "load_model",
-    "load_model_from_entrypoint",
-    "load_model_from_package",
-    "load_model_from_path",
 ]
