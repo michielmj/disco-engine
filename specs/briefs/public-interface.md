@@ -129,3 +129,60 @@ Commit in this order:
 - The branch is pushed, with a Surfaced decisions commit whose Evidence
   lines give the test counts, each mutation and its result, the comparison of
   the example's rows, and what using it showed.
+
+## Round 1 (2026-12-27): the import contracts pass without an exception
+
+Your report stopped rightly: the brief asked for a `TYPE_CHECKING` block and
+for passing contracts, and the two can't both hold. The mistake was the
+brief's.
+
+<finding>
+`data-plane-below-the-entry-points` is BROKEN: `disco.event_queue -> disco ->
+disco.testrun` / `disco.client`. The first edge is false: grimp cannot see the
+compiled `disco.event_queue._core` and records `from ._core import EventQueue`
+as an import of `disco`. The second is the `TYPE_CHECKING` block in
+`disco/__init__.py`.
+</finding>
+
+The architect reproduced this with grimp 3.20 on `d692f74`: `disco.event_queue`
+is the only module it records as importing `disco`.
+
+1. **The typed names go into a stub, `src/disco/__init__.pyi`** (described).
+   `.importlinter` stays as it is: an `ignore_imports` line is an exception to
+   a contract, rule 11 forbids it, and 01e's `layers` contract would need it
+   again.
+   - Guidance read: [SPEC 1](https://scientific-python.org/specs/spec-0001/)
+     recommends a stub for names that a module `__getattr__` loads, with the
+     names re-exported as `x as x` or listed in the stub's `__all__`, and
+     warns that the stub must reach the wheel.
+     [mypy](https://mypy.readthedocs.io/en/stable/stubs.html) lets a `.pyi`
+     take precedence over the `.py` beside it. Use the pattern, not the
+     `lazy-loader` package: that would be a new dependency.
+   - The `TYPE_CHECKING` block leaves `__init__.py`. The three-lists test
+     compares `__all__`, the names in the stub and `_MODULE_OF`, and still
+     fails when one of them misses a name, and when the stub has a
+     `__getattr__`.
+   - Repeat the typing check of your Evidence as a user: with mypy against the
+     package installed from a built wheel, outside the repository. A
+     misspelled name is an error, and `reveal_type` shows the real types.
+2. **A module inside disco that imports from `disco` itself fails a test**
+   (described). Ch 1.1 already says none does, but nothing checks it, and with
+   the stub the contracts no longer see what such a module could reach. Cover
+   `import disco`, `from disco import <public name>` and the relative forms
+   (`from . import Client` in a top-level module, `from .. import Client` in a
+   subpackage), also inside functions and under `TYPE_CHECKING`. A package
+   importing its own submodules, as `cli/__init__.py` does with `from . import
+   server`, is fine. `import disco.x` is not used inside disco today; allow or
+   refuse it, and record which. Show the test failing.
+3. **Merge `origin/staging`** (prescribed). 01a has landed there (#73). It
+   touches `.importlinter`, `ENGINEERING.md` Ch 7 and `docs/`; the trial merge
+   has no conflict.
+4. **`ENGINEERING.md` Ch 1.1** follows items 1 and 2, if its sentences change.
+
+This lifts the brief's "no production change outside `src/disco/__init__.py`"
+for the stub only.
+
+Leave your four "noticed, not changed" points as they are. The architect
+records them in the backlog when this branch lands.
+
+The first review of the whole branch follows this round.
