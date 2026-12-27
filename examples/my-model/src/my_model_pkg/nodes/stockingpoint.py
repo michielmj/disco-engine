@@ -6,7 +6,7 @@ import pandas as pd
 from graphblas import Vector, semiring
 from toolbox.orderbook import Orderbook
 
-from disco.node import Event, Node
+from disco import Event, Node
 from my_model_pkg.sampling import get_distributions, sample_demand
 
 # The order book key of a point's own customers. No node has an empty name.

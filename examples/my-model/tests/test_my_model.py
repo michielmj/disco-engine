@@ -18,11 +18,8 @@ from my_model_pkg.nodes import stockingpoint
 from my_model_pkg.run import simulate
 from sqlalchemy import select
 
-from disco.config import AppSettings, DatabaseSettings
-from disco.database import SessionManager
+from disco import AppSettings, DatabaseSettings, SessionManager, load_model
 from disco.graph import load_graph_for_scenario
-from disco.graph.schema import edges as graph_edges
-from disco.model import load_model
 
 CONFIG_FILE = Path(__file__).parents[1] / "config.toml"
 
@@ -363,12 +360,21 @@ def test_the_same_run_gives_the_same_result(demo):
 
 
 def scenario_rows(session_manager: SessionManager, scenario_id: str) -> list[pd.DataFrame]:
-    tables = (orm.stockingpoint_data, orm.demand_data, orm.supply_data, graph_edges)
+    tables = (orm.stockingpoint_data, orm.demand_data, orm.supply_data)
     with session_manager.session() as session:
         frames = [
             pd.DataFrame(session.execute(select(t).where(t.c.scenario_id == scenario_id)).all())
             for t in tables
         ]
+        graph = load_graph_for_scenario(session, scenario_id)
+    # The stored graph's edges, per layer, by vertex key.
+    for layer in range(len(graph.layers)):
+        sources, targets, weights = graph.get_matrix(layer).to_coo()
+        frames.append(
+            pd.DataFrame(
+                {"source": graph.vertices[sources], "target": graph.vertices[targets], "weight": weights}
+            )
+        )
     return [frame.sort_values(list(frame.columns), ignore_index=True) for frame in frames]
 
 
@@ -385,6 +391,21 @@ def test_the_script_replaces_its_own_scenario_only(tmp_path, monkeypatch):
     for name, frames in before.items():
         for old, new in zip(frames, scenario_rows(session_manager, name), strict=True):
             pd.testing.assert_frame_equal(old, new)
+
+
+def test_a_write_that_fails_keeps_the_scenario(tmp_path):
+    settings = build(tmp_path, *hand_scenario())
+    session_manager = SessionManager.from_settings(settings.database)
+    before = scenario_rows(session_manager, "demo")
+    points, supply = hand_scenario()
+    points["ip_target"] += 1
+    supply["lead_time"] = np.nan  # refused by the third table, after the first two are written
+
+    with pytest.raises(pd.errors.DatabaseError, match="NOT NULL"):
+        scenario.write_scenario(session_manager, load_model(plugin="my-model"), "demo", points, supply)
+
+    for old, new in zip(before, scenario_rows(session_manager, "demo"), strict=True):
+        pd.testing.assert_frame_equal(old, new)
 
 
 def test_the_script_stops_without_a_config_file(tmp_path, monkeypatch):

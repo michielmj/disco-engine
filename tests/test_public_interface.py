@@ -94,3 +94,29 @@ def test_the_commands_start_without_the_heavy_libraries():
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
 
     assert done.stdout.strip() == "[]"
+
+
+def outside_the_interface(source: str) -> list[str]:
+    """The imports of disco in ``source`` that the public interface does not offer."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [f"import {a.name}" for a in node.names if a.name.split(".")[0] == "disco"]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module.split(".")[0] == "disco":
+            offered = {"disco": set(INTERFACE), "disco.graph": SCENARIO_FUNCTIONS}.get(node.module, set())
+            found += [f"from {node.module} import {a.name}" for a in node.names if a.name not in offered]
+    return found
+
+
+def test_the_example_imports_only_the_public_interface():
+    example = Path(__file__).parents[1] / "examples" / "my-model"
+    files = [*(example / "src").rglob("*.py"), *(example / "tests").rglob("*.py")]
+    assert files
+
+    found = {
+        str(file.relative_to(example)): imports
+        for file in files
+        if (imports := outside_the_interface(file.read_text(encoding="utf-8")))
+    }
+
+    assert found == {}
