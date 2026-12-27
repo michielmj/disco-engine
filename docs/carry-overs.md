@@ -21,6 +21,8 @@ a first stable release."
 | 34 | graph-core-without-database | `get_vertex_numeric_vector` calls `gb.Vector.sparse`, which does not exist: with no vertex rows, or no non-NULL value and `default_value=0.0`, it raises `AttributeError` instead of returning an empty vector. | `src/disco/graph/extract.py`, `get_vertex_numeric_vector` | unset |
 | 35 | graph-core-without-database review | A mask counts as stored before its transaction commits. After a rollback the next use only runs the UPDATE, finds no rows, and a masked extraction can return nothing without an error (the missing rows were reproduced; the path through a node that catches a failed extraction was not run). Older than 01a, which moved the code unchanged. | `src/disco/graph/db.py`, `ensure_mask_persisted` | unset |
 | 36 | graph-core-without-database review | Rows in `graph_vertex_masks` pile up: every node instance writes a mask under a new id, and nothing in `src/` calls `cleanup_old_masks` or `delete_mask`. `mask_exists_in_db` and `load_mask_indices` have no caller either. | `src/disco/graph/db.py`, `src/disco/graph_data.py` | unset |
+| 37 | public-interface | `model.package` and `model.path` cannot be chosen in `config.toml` or the environment: `model.plugin` has the default `my-model`, so setting either fails with "Exactly one of `plugin`, `package`, or `path` must be provided". | `src/disco/config.py`, `ModelSettings` | unset |
+| 40 | public-interface | The example's script commits a scenario's new rows before it builds and stores the graph, so a failure in between leaves new rows with the old graph. | `examples/my-model/src/my_model_pkg/scenario.py`, `write_scenario` | unset |
 
 ## Code that will break, or that can hide a failure
 
@@ -29,6 +31,8 @@ a first stable release."
 | 16 | graph-defects | `graph_scenarios.created_at` is written with the deprecated `datetime.utcnow()` (item 12 fixed `graph_mask` only). | `src/disco/graph/db.py`, `store_graph` | unset |
 | 19 | tooling-fixes review | Two guard patterns still backtrack exponentially on repeated options: the initials rule on many `-C`/`-c` git options (22 take 2.2 s), and `INTERPRETER` on many `uv run` options (18 take 24 s). Neither has a realistic trigger. The upstream template has the same patterns. | `.claude/hooks/guard_shell.py` | unset |
 | 27 | graphdata-default-fill review | `SimProcGraphData.inbound_edge_data` annotates `columns` as `Sequence[ColumnElement]`, while `outbound_edge_data` also accepts `Sequence[str]`, and both work with `str` at runtime. `tests/test_graph_data.py` calls it with `str` under a `# type: ignore[operator]` that hides the mismatch, without the comment `.claude/rules/python.md` asks for. | `src/disco/graph_data.py:74`, `tests/test_graph_data.py` | unset |
+| 38 | public-interface | `GraphData.vertex_data` annotates `mask` as a graphblas `Vector`, while it passes it on as a `GraphMask`, as the other methods annotate it. A caller who follows the annotation fails (from reading the code, not run). | `src/disco/graph_data.py`, `vertex_data` | unset |
+| 39 | public-interface | The command in the example's README that tests it in a checkout may reuse an older build of `my-model`: one mutation passed with `--refresh-package my-model` and failed with `--no-cache`. Seen once, cause not investigated. CI builds its own wheel and is not affected. | `examples/my-model/README.md` | unset |
 
 ## Documented facts that do not hold
 
