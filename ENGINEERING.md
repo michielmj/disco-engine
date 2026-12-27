@@ -1440,9 +1440,10 @@ Key points:
 - It performs minimal transformation: protobuf messages → IPC message types.
 - `repid` is copied verbatim from the protobuf messages into `IPCEventMsg` and
   `IPCPromiseMsg`.
-- Ingress acceptance is not gated by worker state here; state gating and
-  delivery prioritization are handled by the local worker and its runner loop
-  when draining the ingress queues.
+- Ingress is accepted only while the worker is READY, ACTIVE or PAUSED; in any
+  other state the call is aborted with `FAILED_PRECONDITION`. Delivery
+  prioritization is handled by the local worker and its runner loop when
+  draining the ingress queues.
 
 #### 6.8.2 Server Bootstrap
 
@@ -2372,7 +2373,7 @@ robust storage, querying, and integration with relational model data.
 
 ## 8. Model
 
-This chapter specifies the **disco.model** subpackage: how simulation *models* (node implementations + model metadata)
+This chapter specifies the **disco.model** subpackage and the loader, `disco.model_loader`: how simulation *models* (node implementations + model metadata)
 are packaged, discovered, validated, and loaded at runtime.
 
 A **Model** defines **types** (simprocs and node types). It does **not** define the scenario instance.
