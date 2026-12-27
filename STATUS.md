@@ -61,7 +61,7 @@ skip on each; the project's `-q -q` prints no totals).
   2026-11-25: "delete the branches"). All four are in `main`; the cloud
   session's GitHub proxy refuses ref deletion, so do it on GitHub.
 - Carry-over 41: a server run whose partitions exchange events fails. The
-  architect advises fixing it, with 42, right after 01c and before 01d, and
+  architect advises fixing it, with 42 and 43, right after 01c and before 01d, and
   holding v0.0.8 until then: 0.0.7 and `ea2f766` both have it.
 - One sentence in `CLAUDE.md` and in `.claude/rules/graph.md` is wrong: it says
   SQLAlchemy is in `graph.db` and `graph.extract` only, while `graph/schema.py`
@@ -72,7 +72,7 @@ skip on each; the project's `-q -q` prints no totals).
   publishes to PyPI.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32–40 and 42,
+- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32–40, 42 and 43,
   and the open GitHub issues #20, #22 and #23, which are not in the backlog.
 - Your OK for one line in `CLAUDE.md` § Commands and a note in the run-tests
   skill: the command that runs the example's tests (requirement 02), which
