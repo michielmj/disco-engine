@@ -1,14 +1,15 @@
 # src/disco/graph/db.py
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import graphblas as gb
 import numpy as np
-from sqlalchemy import delete, insert, literal, select
+from sqlalchemy import delete, insert, literal, select, update
 from sqlalchemy.orm import Session
 
 from .core import Graph
+from .graph_mask import GraphMask
 from .schema import (
     edges,
     labels,
@@ -17,6 +18,137 @@ from .schema import (
     vertex_masks,
     vertices,
 )
+
+# ---------------------------------------------------------------------------
+# Vertex masks: GraphMask <-> graph_vertex_masks
+# ---------------------------------------------------------------------------
+
+
+def _utcnow() -> datetime:
+    """
+    The current UTC time as a naive datetime: the `updated_at` column is a naive
+    `DateTime` holding UTC, and rows already stored stay valid.
+    """
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def ensure_mask_persisted(session: Session, mask: GraphMask) -> None:
+    """
+    Ensure the mask is present in graph_vertex_masks.
+
+    - If it's not stored yet:
+        - Write (scenario_id, mask_id, vertex_index, updated_at) rows.
+    - If it is stored:
+        - Only bump updated_at via an UPDATE.
+    """
+    if not mask._stored:
+        _write_mask(session, mask)
+        mask._stored = True
+    else:
+        _touch_mask(session, mask)
+
+
+def delete_mask(session: Session, mask: GraphMask) -> None:
+    """
+    Remove this mask from the database (if it was stored).
+    """
+    if not mask._stored:
+        return
+    session.execute(
+        delete(vertex_masks).where(
+            vertex_masks.c.scenario_id == mask.scenario_id,
+            vertex_masks.c.mask_id == mask.mask_id,
+        )
+    )
+    mask._stored = False
+
+
+def cleanup_old_masks(session: Session, max_age_minutes: int = 60) -> None:
+    """
+    Remove all masks whose updated_at is older than the configured age.
+    """
+    cutoff = _utcnow() - timedelta(minutes=max_age_minutes)
+    session.execute(delete(vertex_masks).where(vertex_masks.c.updated_at < cutoff))
+
+
+def _write_mask(session: Session, mask: GraphMask) -> None:
+    """
+    Write the full contents of this mask into graph_vertex_masks.
+
+    Strategy:
+    - DELETE any existing rows for (scenario_id, mask_id).
+    - INSERT one row per *True* vertex index.
+    """
+    indices, values = mask.vector.to_coo()
+    now = _utcnow()
+
+    session.execute(
+        delete(vertex_masks).where(
+            vertex_masks.c.scenario_id == mask.scenario_id,
+            vertex_masks.c.mask_id == mask.mask_id,
+        )
+    )
+
+    rows = [
+        {
+            "scenario_id": mask.scenario_id,
+            "mask_id": mask.mask_id,
+            "vertex_index": int(idx),
+            "updated_at": now,
+        }
+        for idx, val in zip(indices, values, strict=False)
+        if bool(val)
+    ]
+
+    if rows:
+        session.execute(insert(vertex_masks), rows)
+
+
+def _touch_mask(session: Session, mask: GraphMask) -> None:
+    """
+    Bump updated_at for all rows of this mask to mark recent use.
+    """
+    now = _utcnow()
+    session.execute(
+        update(vertex_masks)
+        .where(
+            vertex_masks.c.scenario_id == mask.scenario_id,
+            vertex_masks.c.mask_id == mask.mask_id,
+        )
+        .values(updated_at=now)
+    )
+
+
+def mask_exists_in_db(session: Session, mask: GraphMask) -> bool:
+    """
+    Optional helper: check if this mask currently has any rows in DB.
+    """
+    result = session.execute(
+        select(vertex_masks.c.mask_id)
+        .where(
+            vertex_masks.c.scenario_id == mask.scenario_id,
+            vertex_masks.c.mask_id == mask.mask_id,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    return result is not None
+
+
+def load_mask_indices(
+    session: Session,
+    scenario_id: int,
+    mask_id: str,
+) -> list[int]:
+    """
+    Utility to fetch vertex indices for a persisted mask.
+    """
+    result = session.execute(
+        select(vertex_masks.c.vertex_index).where(
+            vertex_masks.c.scenario_id == scenario_id,
+            vertex_masks.c.mask_id == mask_id,
+        )
+    )
+    return [int(row[0]) for row in result]
 
 
 def delete_scenario(session: Session, scenario_id: str) -> None:

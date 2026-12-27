@@ -26,6 +26,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.schema import Table
 
 from .core import Graph
+from .db import ensure_mask_persisted
 from .graph_mask import GraphMask
 from .schema import edges as edges_table
 from .schema import vertex_masks
@@ -120,7 +121,7 @@ def get_vertex_data(
 
     # Optional mask: filter vertices by index via vertex_masks
     if eff_mask is not None:
-        eff_mask.ensure_persisted(session)
+        ensure_mask_persisted(session, eff_mask)
         vm = vertex_masks
         base = base.join(
             vm,
@@ -193,7 +194,7 @@ def get_vertex_numeric_vector(
     )
 
     if eff_mask is not None:
-        eff_mask.ensure_persisted(session)
+        ensure_mask_persisted(session, eff_mask)
         vm = vertex_masks
         base = base.join(
             vm,
@@ -341,7 +342,7 @@ def get_outbound_edge_data(
 
     # Optional mask: filter by source vertex index
     if eff_mask is not None:
-        eff_mask.ensure_persisted(session)
+        ensure_mask_persisted(session, eff_mask)
         vm = vertex_masks
         base = base.join(
             vm,
@@ -456,7 +457,7 @@ def get_inbound_edge_data(
 
     # Optional mask: filter by target vertex index
     if eff_mask is not None:
-        eff_mask.ensure_persisted(session)
+        ensure_mask_persisted(session, eff_mask)
         vm = vertex_masks
         base = base.join(
             vm,
@@ -532,7 +533,7 @@ def get_outbound_map(
     if eff_mask is None:
         stmt = base
     else:
-        eff_mask.ensure_persisted(session)
+        ensure_mask_persisted(session, eff_mask)
         vm = vertex_masks
         stmt = base.join(
             vm,
@@ -602,7 +603,7 @@ def get_inbound_map(
     if eff_mask is None:
         stmt = base
     else:
-        eff_mask.ensure_persisted(session)
+        ensure_mask_persisted(session, eff_mask)
         vm = vertex_masks
         stmt = base.join(
             vm,

@@ -1,8 +1,8 @@
 # 01: Restructuring: one public interface, a layered package, no technical debt in the layout
 
-**Status: draft for the product owner's approval, 2026-12-27, revision 5.**
-- **Next:** the owner's approval. Nothing is briefed until then.
-- **Once approved,** this document wins wherever it and a brief disagree.
+**Status: approved by the product owner, 2026-12-27 ("I merged PR 72"),
+revision 5.**
+- This document wins wherever it and a brief disagree.
 - **Revision 2** (2026-12-23): the owner's round 2 and 3 answers are worked
   into the rules. The public interface is listed by role (rule 1), the
   mechanics files get their own rule (rule 12, decision 0003), and the rule

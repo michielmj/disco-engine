@@ -4,10 +4,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from graphblas import Vector
-from sqlalchemy import create_engine, func, insert, select
+from sqlalchemy import create_engine, event, func, insert, select
 from sqlalchemy.orm import Session
 
-from disco.graph import graph_mask
+from disco.graph import db
 from disco.graph.graph_mask import GraphMask
 from disco.graph.schema import create_graph_schema, vertex_masks
 
@@ -44,7 +44,7 @@ def test_cleanup_deletes_only_masks_older_than_the_limit() -> None:
         ],
     )
 
-    GraphMask.cleanup_old(session, max_age_minutes=60)
+    db.cleanup_old_masks(session, max_age_minutes=60)
 
     assert set(session.execute(select(vertex_masks.c.mask_id)).scalars()) == {"fresh"}
 
@@ -53,21 +53,41 @@ def test_written_masks_are_stamped_with_naive_utc(monkeypatch: pytest.MonkeyPatc
     # SQLite drops tzinfo, so what it returns proves nothing: record what the
     # code stamps, and require that every write takes its stamp from there.
     stamped: list[datetime] = []
-    real = graph_mask._utcnow
+    real = db._utcnow
 
     def recording() -> datetime:
         now = real()
         stamped.append(now)
         return now
 
-    monkeypatch.setattr(graph_mask, "_utcnow", recording)
+    monkeypatch.setattr(db, "_utcnow", recording)
     session = _session()
     mask = GraphMask(Vector.from_coo([0, 1], [True, True], size=3), "S", "m1")
-    mask.ensure_persisted(session)
-    mask.ensure_persisted(session)  # the second call touches updated_at
-    GraphMask.cleanup_old(session, max_age_minutes=60)
+    db.ensure_mask_persisted(session, mask)
+    db.ensure_mask_persisted(session, mask)  # the second call touches updated_at
+    db.cleanup_old_masks(session, max_age_minutes=60)
 
     assert len(stamped) >= 3
     assert all(s.tzinfo is None for s in stamped)
     assert all(abs(s - _naive_utc_now()) < timedelta(minutes=1) for s in stamped)
     assert session.execute(select(func.count()).select_from(vertex_masks)).scalar_one() == 2
+
+
+def test_a_mask_is_written_once_then_only_touched() -> None:
+    session = _session()
+    statements: list[str] = []
+
+    @event.listens_for(session.get_bind(), "before_cursor_execute")
+    def record(conn: object, cursor: object, statement: str, *args: object) -> None:
+        statements.append(statement.split()[0])
+
+    mask = GraphMask(Vector.from_coo([0], [True], size=1), "S", "m1")
+    db.delete_mask(session, mask)  # never stored: nothing to delete
+    assert statements == []
+
+    db.ensure_mask_persisted(session, mask)
+    assert statements == ["DELETE", "INSERT"]
+
+    statements.clear()
+    db.ensure_mask_persisted(session, mask)
+    assert statements == ["UPDATE"]
