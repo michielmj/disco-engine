@@ -186,3 +186,57 @@ Leave your four "noticed, not changed" points as they are. The architect
 records them in the backlog when this branch lands.
 
 The first review of the whole branch follows this round.
+
+## Round 2 (2026-12-27): the README covers what its own steps use
+
+The first review, of `55954f3`, gave 1 FAIL and no finding on the code. It
+also ran the server workaround on a local cluster: both partitioners reached
+`FINISHED`.
+
+<finding>
+Rule 1: "the README names the attributes and methods users rely on ... of
+graphs, partitionings" is not met. `partition(n)` is named nowhere, while the
+server snippet starts from an undefined `partitioning`. `graph.layers` and
+`graph.get_matrix(layer)`, which the example's test uses, are missing from the
+"A graph" row, so `ENGINEERING.md` 1.1's "uses nothing else" is untrue.
+</finding>
+
+All items are prescribed:
+
+1. **`README.md`, the FAIL.**
+   - The server snippet makes its own partitioning, with
+     `SpectralClusteringPartitioner(graph, model).partition(2)`, and one
+     sentence says that `SimplePartitioner` always makes one partition. The
+     snippet then runs as it stands, after the names the local run defined.
+   - The reliance table gets a row for a partitioner, `partition(n)`, and the
+     graph row gets `layers` and `get_matrix(layer)`.
+2. **`README.md`, from the observations.**
+   - `store(...)` leaves the partitioning row: it belongs to the workaround,
+     which goes away with carry-over 31.
+   - Say what `client.workers()` returns: `address`, `state` and `info`.
+   - Say that disco's more specific exceptions are caught through the listed
+     ones.
+   - Add the two errors a Model Developer meets early: `AssertionError` from
+     `wakeup` at an epoch that is not in the future, and `KeyError` from
+     `send_event` to a node that is not a successor. Check both by causing
+     them.
+3. **The example's `to_sql` passes the table's own column types.**
+   <finding>On PostgreSQL a numeric column that is all `None` is refused,
+   because pandas types it as text. Reproduced on PostgreSQL 17 with
+   `ip_target = None`; `df_to_table` accepted the same frame.</finding>
+   Pass `dtype={c.name: c.type for c in table.columns}`, with a short comment
+   on why. Model authors copy this script. No new test: CI has no PostgreSQL,
+   and the demo has no such column. Show it once, on a PostgreSQL container on
+   your own ports, or by the column type pandas uses in its insert. The rows
+   in SQLite stay byte-identical.
+4. **The names of the two commands are pinned** (rule 4: they "keep their
+   names"). 01d edits those lines of `pyproject.toml`, and today's pins call
+   the `main` functions, so a renamed command passes. Read the installed
+   distribution's console scripts: exactly `disco` and `disco-server`, and
+   each loads. Show it failing.
+
+Run the whole README path once more as a user: the local run, then the server
+snippet as printed, on your own ports. It needs a ZooKeeper container; stop
+what you start.
+
+No re-review follows: the architect checks the diff.
