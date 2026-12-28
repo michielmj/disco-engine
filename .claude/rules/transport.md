@@ -90,5 +90,5 @@ Remote GrpcTransport
 ## WorkerState ingress rules (Chapter 2.6)
 
 gRPC ingress is queued when the Worker is READY, ACTIVE or PAUSED. In other
-states the servicer acknowledges and drops what is for a finished partition,
-and refuses the rest. The runner loop checks `repid` and node on every message.
+states the servicer acknowledges and drops what is for a finished or cancelled
+partition, and refuses the rest. The runner loop checks `repid` and node on every message.

@@ -194,8 +194,9 @@ class Worker:
         self._nodes: dict[str, NodeRuntime] = {}
 
         # The replications this worker has ended: repid -> (its nodes, whether
-        # the partition FINISHED). Messages for them can still arrive.
+        # the partition failed). Messages for them can still arrive.
         self._ended: dict[str, tuple[frozenset[str], bool]] = {}
+        self._last_ended_nodes: frozenset[str] = frozenset()
 
         # The receiving side of the IPC and gRPC transports.
         self._receiver = IPCReceiver(
@@ -309,13 +310,14 @@ class Worker:
         """
         return self._state
 
-    def has_finished(self, repid: str, node: str) -> bool:
+    def drops_messages_for(self, repid: str, node: str) -> bool:
         """
-        Whether this worker ran the partition that holds ``node`` to FINISHED.
-        Called from the gRPC threads too.
+        Whether nobody needs a message for this node any more: its partition
+        here FINISHED, or was cancelled with its replication. Called from the
+        gRPC threads too.
         """
-        nodes, finished = self._ended.get(repid, (frozenset(), False))
-        return finished and node in nodes
+        nodes, failed = self._ended.get(repid, (frozenset(), False))
+        return not failed and node in nodes
 
     # ------------------------------------------------------------------ #
     # Cluster / registration
@@ -364,6 +366,16 @@ class Worker:
                 logger.error(msg)
                 return msg
 
+            if self._names_another_replication_locked(desired):
+                logger.warning(
+                    "Worker %s ignores desired-state %s (%s): it is not running replication %s",
+                    self._name,
+                    desired.request_id,
+                    desired.state.name,
+                    desired.repid,
+                )
+                return None
+
             self._pending_desired = desired
             logger.debug(
                 "Worker %s received desired-state %s -> target=%s expid=%s repid=%s partition=%s nodes=%s",
@@ -380,6 +392,18 @@ class Worker:
         # This is control-plane only; we intentionally do not kick on ingress messages.
         self._kick.set()
         return None
+
+    def _names_another_replication_locked(self, desired: DesiredWorkerState) -> bool:
+        """
+        Whether an instruction is about a replication this worker is not running.
+        Such an instruction must not replace a pending one. RESERVED brings a new
+        replication; the Orchestrator's other instructions name none.
+        """
+        if desired.repid is None or desired.state == WorkerState.RESERVED:
+            return False
+        running = self._assignment.repid if self._assignment else None
+        pending = self._pending_desired.repid if self._pending_desired else None
+        return desired.repid not in (running, pending)
 
     # ------------------------------------------------------------------ #
     # Runner loop (single-threaded execution in current thread)
@@ -454,7 +478,7 @@ class Worker:
         self._set_partition_status_locked(status)
 
         # 2) cleanup resources
-        self._record_ended_locked(finished=status == ExperimentStatus.FINISHED)
+        self._record_ended_locked(failed=status == ExperimentStatus.FAILED)
         self._teardown_run_locked()
 
         # 3) worker lifecycle bookkeeping
@@ -532,7 +556,7 @@ class Worker:
                     # Design note:
                     # - In READY a peer that is already ACTIVE sends to this worker.
                     # - In AVAILABLE what arrives for an ended replication is dropped, which
-                    #   frees its shared memory.
+                    #   frees its resources.
                     self._drain_ingress()
 
                     # READY: no runners should exist (created only in READY->ACTIVE).
@@ -593,10 +617,10 @@ class Worker:
             if node is not None:
                 return node
         else:
-            nodes, finished = self._ended.get(repid, (frozenset(), False))
+            nodes, failed = self._ended.get(repid, (frozenset(), False))
             if node_name in nodes:
                 logger.log(
-                    logging.DEBUG if finished else logging.WARNING,
+                    logging.WARNING if failed else logging.DEBUG,
                     "Worker %s dropped a late %s for node %r of ended replication %s",
                     self._name,
                     kind,
@@ -732,6 +756,17 @@ class Worker:
 
         target = desired.state
 
+        # The run may have ended since the instruction arrived.
+        if self._names_another_replication_locked(desired):
+            logger.warning(
+                "Worker %s ignores desired-state %s (%s): it is not running replication %s",
+                self._name,
+                desired.request_id,
+                target.name,
+                desired.repid,
+            )
+            return
+
         new_assignment: Assignment | None
         if desired.expid is None:
             new_assignment = None
@@ -842,13 +877,17 @@ class Worker:
             ):
                 raise WorkerError(f"Cannot terminate from {self._state.name}")
 
-            # Only set CANCELED if we were past RESERVED (i.e. the run was actually started).
-            if self._state not in (WorkerState.READY, WorkerState.RESERVED):
+            # A cancel names its replication: every partition of it ends CANCELED.
+            # Without one (the Orchestrator giving a reservation up), only a
+            # partition that was started does.
+            if desired.repid is not None or self._state not in (WorkerState.READY, WorkerState.RESERVED):
                 self._set_partition_status_locked(ExperimentStatus.CANCELED)
 
+            # Peers that have not read their instruction yet still send here, so
+            # the nodes stay published and what arrives is dropped. Recorded before
+            # the state changes, for the gRPC threads.
+            self._record_ended_locked(failed=False)
             self._set_state_locked(WorkerState.TERMINATED)
-            self._withdraw_nodes_locked()
-            self._record_ended_locked(finished=False)
             self._teardown_run_locked()
             self._assignment = None
             self._update_worker_info_locked()
@@ -1136,21 +1175,27 @@ class Worker:
         address_book = self._cluster.address_book
         return [n for n in self._node_specs if n not in self._nodes and (repid, n) not in address_book]
 
-    def _record_ended_locked(self, *, finished: bool) -> None:
+    def _record_ended_locked(self, *, failed: bool) -> None:
         """
         Remember the nodes of the replication that ends, for messages that still
         arrive. Call before teardown, and before the state changes.
         """
         repid = self._require_assignment_locked().repid
-        self._ended[repid] = (frozenset(self._nodes), finished)
+        nodes = frozenset(self._nodes)
+        # The replications of one experiment put the same nodes here: keep one set.
+        if nodes == self._last_ended_nodes:
+            nodes = self._last_ended_nodes
+        self._last_ended_nodes = nodes
+        self._ended[repid] = (nodes, failed)
 
     def _withdraw_nodes_locked(self) -> None:
         """
-        Publish that this worker takes no more messages for its replication. Not
-        for a FINISHED partition: its peers may still send to it.
+        Publish that this worker takes no more messages for its failed partition,
+        so that a peer that sends to it fails too.
         """
+        repid = self._require_assignment_locked().repid
         try:
-            self._cluster.update_worker_info(worker=self.address, nodes=[])
+            self._cluster.update_worker_info(worker=self.address, repid=repid, nodes=[])
         except Exception as exc:
             raise WorkerError(f"Failed to update WorkerInfo in Cluster: {exc!r}") from exc
 
@@ -1284,7 +1329,7 @@ class Worker:
 
         # Cleanly stop this run and go back to AVAILABLE.
         self._withdraw_nodes_locked()
-        self._record_ended_locked(finished=False)
+        self._record_ended_locked(failed=True)
         self._teardown_run_locked()
         self._assignment = None
         self._update_worker_info_locked()

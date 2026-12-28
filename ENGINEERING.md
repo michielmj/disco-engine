@@ -514,7 +514,10 @@ Each Worker process publishes structured metadata in the Metastore under:
 /simulation/workers/{worker_address}/
 ```
 
-Each key is written on its own, in the order `partition`, `expid`, `repid`, `nodes`.
+Each key is written on its own. `nodes` is stored as one value, the pair
+`(repid, nodes)`: whoever reads a worker's nodes reads with them the replication
+they belong to, so Cluster needs no order between watches. `get_worker_info`
+returns the list alone.
 
 #### Metadata fields
 
@@ -523,7 +526,7 @@ Each key is written on its own, in the order `partition`, `expid`, `repid`, `nod
 | `expid` | UUID4 string | Experiment ID to which this worker belongs |
 | `repid` | UUID4 string | Replication ID for this worker |
 | `partition` | int | Partition index within the replication |
-| `nodes` | list[str] | Names of nodes hosted on this worker |
+| `nodes` | (str, list[str]) | The replication and the names of its nodes hosted on this worker |
 | `application_id` | UUID4 string | Identifier of the application process that spawned the worker |
 | `numa_node` | int | NUMA node on which the worker runs |
 
@@ -532,9 +535,9 @@ Cluster treats this metadata as definitive topology information.
 A Worker publishes its assignment at `RESERVED`, with an empty `nodes`, and its
 nodes once they are built, before it publishes `READY`. After a run it keeps
 publishing that run's `expid`, `repid` and `partition`: `get_available` prefers
-a worker by them. `nodes` stays too when the partition `FINISHED`, because
-slower partitions may still send to it (5.10). A partition that failed or was
-terminated publishes an empty `nodes`: that worker takes no more messages for it.
+a worker by them. `nodes` stays too when the partition `FINISHED` or was
+cancelled, because peers may still send to it (5.9). A failed partition
+publishes an empty list of nodes: that worker takes no more messages for it.
 
 #### Malformed or incomplete metadata
 
@@ -876,6 +879,11 @@ Core invariants:
 3. **Runners are created only on `READY -> ACTIVE`.**
 4. **During `ACTIVE`, the runner loop never calls setup/teardown/control helpers.**
 5. **Pending desired-state updates overwrite earlier ones (latest wins).**
+6. **An instruction that names a replication the worker is not running changes
+   nothing.** `cancel`, `pause` and `resume` (Ch 15) name one, and a partition
+   may have ended, or its worker taken another run, when they arrive. The worker
+   logs it, does not replace a pending instruction with it, and runs on. The
+   Orchestrator's `READY` and `ACTIVE` name none and keep their checks.
 
 State transitions (summary):
 
@@ -885,7 +893,7 @@ State transitions (summary):
   every node of the replication that other workers host (4.5); then create runners once. Publish `ACTIVE` and
   set partition status ACTIVE.
 - `PAUSED`: publish `PAUSED` and set partition status PAUSED.
-- `TERMINATED`: abort run, set partition status to CANCELED (when the run was past `RESERVED`), teardown, return to `AVAILABLE`. Valid from `RESERVED`, `READY`, `ACTIVE`, or `PAUSED`.
+- `TERMINATED`: abort run, set partition status to CANCELED, teardown, return to `AVAILABLE`. Valid from `RESERVED`, `READY`, `ACTIVE`, or `PAUSED`. An instruction without a `repid` (the Orchestrator giving up a reservation) sets CANCELED only for a run past `READY`.
 - `EXITED`: teardown and stop the runner loop.
 
 ### 5.8 ExperimentStatus Lifecycle for a Partition
@@ -927,9 +935,14 @@ them to the nodes (6.6.3). It knows nothing of how the data travelled.
 
 A message reaches a node only if its `repid` is that of the current assignment.
 A message for a node of a replication the worker has ended is dropped without
-unpacking, and its shared memory freed: silently after `FINISHED`, with a
-warning after a failure or termination. Any other message (an unknown node, or
+unpacking, and its shared memory freed: with a warning after a failure,
+otherwise silently. Any other message (an unknown node, or
 a replication the worker never had) makes the worker `BROKEN`.
+
+**Why a cancelled partition may drop messages.** The whole replication is
+cancelled, so nobody needs them. A peer that has not read its instruction yet
+must be able to go on sending; a failed partition refuses, so that its peers
+fail too.
 
 **Why a finished partition may drop messages.** A node's runner ends when every
 SimProc's `next_epoch` is at or past the duration (Ch 10, 11), and an ended
@@ -1483,14 +1496,14 @@ Key points:
   `IPCPromiseMsg`.
 - While the worker is READY, ACTIVE or PAUSED every message is queued, and the
   worker sorts it out when it drains the queue (5.9). In another state a
-  message for a node whose partition the worker `FINISHED` is acknowledged and
-  dropped; anything else aborts the call with `FAILED_PRECONDITION`.
+  message for a node whose partition here `FINISHED` or was cancelled is
+  acknowledged and dropped; anything else aborts the call with `FAILED_PRECONDITION`.
 - The ingress does not unpack event data.
 
 #### 6.8.2 Server Bootstrap
 
 A helper function starts the gRPC server for a worker. The ingress does not import the Worker: `worker` is anything
-with a `state`, an `address` and `has_finished(repid, node)` (`IngressWorker` in `grpc_ingress`).
+with a `state`, an `address` and `drops_messages_for(repid, node)` (`IngressWorker` in `grpc_ingress`).
 
 ```python
 def start_grpc_server(

@@ -93,8 +93,8 @@ class Cluster:
 
         # Internal state
         self._worker_state: dict[str, WorkerState] = {}
-        self._worker_nodes: dict[str, list[str]] = {}
-        self._worker_repids: dict[str, str] = {}
+        # What each worker hosts: the replication and its nodes, published as one value.
+        self._worker_nodes: dict[str, tuple[str, list[str]]] = {}
 
         self._address_book: dict[tuple[str, str], str] = {}
         self._address_book_uptodate = False
@@ -127,24 +127,18 @@ class Cluster:
             for address in deletes:
                 self._worker_state.pop(address, None)
                 self._worker_nodes.pop(address, None)
-                self._worker_repids.pop(address, None)
                 self._kept_nodes.pop(address, None)
                 self._address_book_uptodate = False
 
             for address in appends:
                 # Seed in-memory structures so watch callbacks don't early-return.
                 self._worker_state[address] = WorkerState.CREATED
-                self._worker_nodes[address] = []
-                self._worker_repids[address] = ""
+                self._worker_nodes[address] = ("", [])
 
                 # Watch individual paths (logical paths, no leading "/")
                 self.meta.watch_with_callback(
                     f"{REGISTERED_WORKERS}/{address}",
                     partial(self._watch_worker_state, address),
-                )
-                self.meta.watch_with_callback(
-                    f"{WORKERS}/{address}/repid",
-                    partial(self._watch_worker_repid, address),
                 )
                 self.meta.watch_with_callback(
                     f"{WORKERS}/{address}/nodes",
@@ -171,30 +165,18 @@ class Cluster:
 
         return True
 
-    def _watch_worker_nodes(self, address: str, nodes: list[str] | None, _path: str) -> bool:
+    def _watch_worker_nodes(self, address: str, hosted: tuple[str, list[str]] | None, _path: str) -> bool:
         """
-        Called with decoded `nodes` (list[str]) by Metastore.
-        """
-        with self._lock:
-            if address not in self._worker_state:
-                return False
-
-            self._worker_nodes[address] = nodes or []
-            if self._worker_repids.get(address) == self._kept_repid:
-                self._kept_nodes[address] = self._worker_nodes[address]
-            self._address_book_uptodate = False
-
-        return True
-
-    def _watch_worker_repid(self, address: str, repid: str | None, _path: str) -> bool:
-        """
-        Called with decoded `repid` (str) by Metastore.
+        Called with the decoded (repid, nodes) by Metastore.
         """
         with self._lock:
             if address not in self._worker_state:
                 return False
 
-            self._worker_repids[address] = repid or ""
+            repid, nodes = hosted or ("", [])
+            self._worker_nodes[address] = (repid, nodes)
+            if repid == self._kept_repid:
+                self._kept_nodes[address] = nodes
             self._address_book_uptodate = False
 
         return True
@@ -215,8 +197,8 @@ class Cluster:
         with self._lock:
             self._kept_repid = repid
             self._kept_nodes = {
-                address: self._worker_nodes.get(address, [])
-                for address, published in self._worker_repids.items()
+                address: nodes
+                for address, (published, nodes) in self._worker_nodes.items()
                 if published == repid
             }
             self._address_book_uptodate = False
@@ -233,8 +215,7 @@ class Cluster:
                     for address, nodes in self._kept_nodes.items():
                         for node in nodes:
                             address_book[(self._kept_repid, node)] = address
-                for address, nodes in self._worker_nodes.items():
-                    repid = self._worker_repids.get(address, "")
+                for address, (repid, nodes) in self._worker_nodes.items():
                     for node in nodes:
                         address_book[(repid, node)] = address
 
@@ -306,6 +287,8 @@ class Cluster:
         data = self.meta.get_keys(path)
         if data is None:
             raise KeyError(f"Worker `{address}` has no info.")
+        hosted = data.get("nodes")
+        data["nodes"] = list(hosted[1]) if hosted else []
         return WorkerInfo(**data)
 
     def register_worker(self, worker: str, state: WorkerState = WorkerState.CREATED) -> None:
@@ -322,7 +305,7 @@ class Cluster:
         self.meta.drop_key(f"{DESIRED_STATE}/{worker}/desired")
 
         # Initialize default status under WORKERS/<worker>
-        self.meta.update_keys(f"{WORKERS}/{worker}", asdict(WorkerInfo()))
+        self.meta.update_keys(f"{WORKERS}/{worker}", asdict(WorkerInfo()) | {"nodes": ("", [])})
         # Ephemeral node marks this worker as registered
         self.meta.update_key(registered_path, state, ephemeral=True)
 
@@ -360,15 +343,18 @@ class Cluster:
         nodes: list[str] | None = None,
     ) -> None:
         """
-        Updates worker info.
+        Updates worker info. ``nodes`` are stored together with ``repid``, the
+        replication they belong to, so that a reader cannot pair them wrongly.
         """
+        if nodes is not None and repid is None:
+            raise ValueError("nodes need the repid they belong to")
         worker_path = f"{WORKERS}/{worker}"
 
         for att, name in (
             (partition, "partition"),
             (expid, "expid"),
             (repid, "repid"),
-            (nodes, "nodes"),
+            (None if nodes is None else (repid, nodes), "nodes"),
         ):
             if att is not None:
                 self.meta.update_key(f"{worker_path}/{name}", att)

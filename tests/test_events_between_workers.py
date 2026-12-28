@@ -43,6 +43,7 @@ from disco.transport_protocol import Transport
 from disco.transports.grpc_transport import GrpcTransport
 from disco.transports.ipc_egress import IPCTransport
 from disco.transports.ipc_messages import IPCEventMsg
+from disco.transports.ipc_receiver import IPCReceiver
 from disco.transports.proto import transport_pb2, transport_pb2_grpc
 from disco.worker import Worker
 
@@ -298,6 +299,13 @@ def wait_for(condition: Callable[[], bool], what: str, timeout: float = 30.0) ->
         time.sleep(0.01)
 
 
+INT32_FAULT = "Value out of range: 4294967295"
+
+
+class Int32Fault(AssertionError):
+    """A promise did not fit transport.proto's int32 num_events."""
+
+
 class Simulation:
     """
     Workers on one fake ZooKeeper. With ``transport="ipc"`` they are the
@@ -411,6 +419,8 @@ class Simulation:
 
         wait_for(ended, "the replication to end")
         replication = self.store.load(experiment.expid).replications[repid]
+        if INT32_FAULT in str([a.exc for a in replication.assignments.values()]):
+            raise Int32Fault(replication.assignments)
         assert replication.status == ExperimentStatus.FINISHED, replication.assignments
         self.wait_states(WorkerState.AVAILABLE, workers)
         return repid
@@ -449,13 +459,24 @@ def _take_received() -> list[Any]:
             "grpc",
             marks=pytest.mark.xfail(
                 strict=True,
+                raises=Int32Fault,
                 reason="transport.proto holds num_events in an int32, and promises carry MAX_UINT32; "
                 "changing the wire format waits for the owner",
             ),
         ),
     ],
 )
-def test_nodes_on_different_workers_receive_what_nodes_in_one_partition_receive(project, transport):
+def test_nodes_on_different_workers_receive_what_nodes_in_one_partition_receive(
+    project, transport, monkeypatch
+):
+    crossed: set[str] = set()  # the nodes that got an event from another worker
+    unpack = IPCReceiver.event_envelope
+
+    def spying(self: IPCReceiver, msg: IPCEventMsg) -> EventEnvelope:
+        crossed.add(msg.target_node)
+        return unpack(self, msg)
+
+    monkeypatch.setattr(IPCReceiver, "event_envelope", spying)
     simulation = Simulation(project, n_workers=2, transport=transport)
     try:
         one = simulation.experiment(n_partitions=1)
@@ -463,9 +484,12 @@ def test_nodes_on_different_workers_receive_what_nodes_in_one_partition_receive(
         expected = _take_received()
         assert any(r[0] == "p0-Point-A" and r[3] == "p0-Point-B" for r in expected)
 
+        assert not crossed
+
         two = simulation.experiment(n_partitions=2)
         simulation.run(two, n_workers=2)
         assert _take_received() == expected
+        assert crossed == {"p0-Point-A", "p0-Point-B"}
 
         # A second run of the same experiment, on the same workers.
         simulation.run(two, n_workers=2)
@@ -531,7 +555,7 @@ def test_late_events_of_a_finished_partition_are_dropped_and_others_break_the_wo
     try:
         experiment = simulation.experiment(n_partitions=2)
         r1 = simulation.run(experiment, n_workers=2)
-        _take_received()
+        expected = _take_received()
         first, second = simulation.workers
         # A slower partition of r1, which still has r1's addresses.
         simulation.cluster.keep_addresses(r1)
@@ -563,7 +587,7 @@ def test_late_events_of_a_finished_partition_are_dropped_and_others_break_the_wo
             "r2",
         )
         simulation.wait_states(WorkerState.AVAILABLE, [first, second])
-        _take_received()
+        assert _take_received() == expected
 
         # A node this worker never had is a routing error, not a late message.
         if transport == "ipc":
@@ -577,6 +601,49 @@ def test_late_events_of_a_finished_partition_are_dropped_and_others_break_the_wo
             with pytest.raises(grpc.RpcError, match="not accepting ingress"):
                 stub.SendEvents(iter([message]), timeout=10)
     finally:
+        simulation.close()
+
+
+# -----------------------------
+# Rule: a cancelled replication ends CANCELED and leaves its workers usable
+# -----------------------------
+
+
+@pytest.mark.parametrize("transport", ["ipc", "grpc"])
+def test_a_peer_may_still_send_to_a_cancelled_partition(project, transport, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "DURATION", 1e9)
+    simulation = Simulation(project, n_workers=2, transport=transport)
+    try:
+        experiment = simulation.experiment(n_partitions=2)
+        # Over gRPC a replication cannot run yet (Int32Fault): cancel it in READY.
+        running = transport == "ipc"
+        repid = simulation.launch(experiment.expid, simulation.workers, start=running)
+        if running:
+            simulation.wait_states(WorkerState.ACTIVE, simulation.workers)
+        first, second = simulation.workers
+
+        def cancel(partition: int, worker: Worker) -> None:  # what Client.cancel does, per partition
+            simulation.cluster.set_desired_state(
+                worker.address, WorkerState.TERMINATED, experiment.expid, repid, partition
+            )
+            simulation.wait_states(WorkerState.AVAILABLE, [worker])
+
+        cancel(0, first)
+        # The peer has not had its instruction yet, and sends.
+        second._router.send_event(_event(repid, "p0-Point-A", None))
+        time.sleep(1.5)  # longer than a control tick: the queue is drained
+        assert first.state == WorkerState.AVAILABLE
+        cancel(1, second)
+
+        replication = simulation.store.load(experiment.expid).replications[repid]
+        assert [a.status for a in replication.assignments.values()] == [ExperimentStatus.CANCELED] * 2
+
+        monkeypatch.setattr(sys.modules[__name__], "DURATION", 4.0)
+        simulation.run(simulation.experiment(n_partitions=1), n_workers=1)
+        simulation.run(simulation.experiment(n_partitions=1), n_workers=1)
+        _take_received()
+    finally:
+        _take_received()
         simulation.close()
 
 

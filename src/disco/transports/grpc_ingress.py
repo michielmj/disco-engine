@@ -10,7 +10,7 @@ The data stays packed here: IPCReceiver unpacks it when the Worker drains the
 queues, so it is pickled once by the sender and unpickled once.
 
 The Worker is responsible for:
-- Exposing its current WorkerState and the replications it has finished.
+- Exposing its current WorkerState, and which messages nobody needs any more.
 - Draining the local event/promise queues and delivering to its nodes.
 - Prioritising promise delivery over events in the runner loop.
 """
@@ -45,7 +45,7 @@ class IngressWorker(Protocol):
     @property
     def address(self) -> str: ...
 
-    def has_finished(self, repid: str, node: str) -> bool: ...
+    def drops_messages_for(self, repid: str, node: str) -> bool: ...
 
 
 class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
@@ -58,8 +58,8 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
 
     The servicer itself only:
         - Gates ingress on WorkerState (READY / ACTIVE / PAUSED); in another
-          state it acknowledges and drops what is for a node the worker has
-          finished.
+          state it acknowledges and drops what is for a node whose partition
+          here finished or was cancelled.
         - Converts protobuf messages to IPCEventMsg / IPCPromiseMsg.
         - Puts them on the provided multiprocessing queues.
     """
@@ -84,14 +84,13 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
 
         In READY, ACTIVE and PAUSED every message is queued, and the worker
         sorts it out when it drains the queue. In another state a message for
-        a node whose partition this worker finished is acknowledged and
-        dropped, so that a slower partition can go on; anything else raises
-        _Refused.
+        a node whose partition here finished or was cancelled is acknowledged
+        and dropped, so that a peer can go on; anything else raises _Refused.
         """
         state = self._worker.state  # read first: finishing is recorded before the state changes
         if state in (WorkerState.READY, WorkerState.ACTIVE, WorkerState.PAUSED):
             return True
-        if self._worker.has_finished(repid, node):
+        if self._worker.drops_messages_for(repid, node):
             return False
         msg = f"Worker not accepting ingress in state={state.name}"
         logger.warning("Ingress rejected: %s", msg)

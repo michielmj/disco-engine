@@ -677,7 +677,7 @@ def test_a_node_only_receives_messages_of_its_own_replication(worker_env):
     w._assignment = worker_mod.Assignment(expid="e1", repid="rep1", partition=0)
     w._nodes["n"] = old
     with w._lock:
-        w._record_ended_locked(finished=True)
+        w._record_ended_locked(failed=False)
     new = FakeNodeRuntime(gen_yield_n_then_stop(1))
     w._assignment = worker_mod.Assignment(expid="e1", repid="rep2", partition=0)
     w._nodes["n"] = new
@@ -693,21 +693,47 @@ def test_a_node_only_receives_messages_of_its_own_replication(worker_env):
     assert len(new.events) == 1
 
 
-@pytest.mark.parametrize("end", ["failed", "terminated"])
-def test_a_partition_that_did_not_finish_withdraws_its_nodes(worker_env, end):
+def test_a_failed_partition_withdraws_its_nodes_and_refuses_messages(worker_env):
     w, cluster, _store, _ev_q, _pr_q = worker_env
     w._state = WorkerState.ACTIVE
     w._assignment = worker_mod.Assignment(expid="e1", repid="rep1", partition=0)
     w._nodes["n"] = FakeNodeRuntime(gen_yield_n_then_stop(1))
 
     with w._lock:
-        if end == "failed":
-            w._fail_partition_locked(ValueError("boom"), where="test")
-        else:
-            w._apply_desired_locked(FakeDesired(request_id="t", state=WorkerState.TERMINATED))
+        w._fail_partition_locked(ValueError("boom"), where="test")
 
     assert [] in cluster.published_nodes
-    assert not w.has_finished("rep1", "n")
+    assert not w.drops_messages_for("rep1", "n")
+
+
+@pytest.mark.parametrize("state", [WorkerState.TERMINATED, WorkerState.PAUSED, WorkerState.ACTIVE])
+def test_an_instruction_for_a_replication_the_worker_is_not_running_changes_nothing(worker_env, state):
+    w, _cluster, store, _ev_q, _pr_q = worker_env
+
+    def instruct(target: WorkerState, repid: str | None) -> None:
+        w._on_desired_state_change(FakeDesired("i", target, "e1", repid, 0))
+
+    def tick() -> None:
+        with w._lock:
+            w._apply_pending_desired_locked()
+
+    instruct(state, "rep1")  # it has nothing to run
+    tick()
+    assert w.state == WorkerState.AVAILABLE
+
+    w._state = WorkerState.ACTIVE
+    w._assignment = worker_mod.Assignment(expid="e1", repid="rep2", partition=0)
+    instruct(state, "rep1")  # an ended replication
+    tick()
+    assert w.state == WorkerState.ACTIVE
+    assert w._assignment.repid == "rep2"
+    assert store.status_calls == []
+
+    # Nor does it replace an instruction that has not been applied yet.
+    w._on_desired_state_change(FakeDesired("o", WorkerState.PAUSED))
+    instruct(state, "rep1")
+    tick()
+    assert w.state == WorkerState.PAUSED
 
 
 def test_clearing_the_queues_frees_the_shared_memory(worker_env):

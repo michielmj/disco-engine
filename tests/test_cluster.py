@@ -181,7 +181,7 @@ def test_register_and_unregister_worker(meta: FakeMetastore, cluster: Cluster):
     cluster.register_worker("s1", state=WorkerState.INITIALIZING)
 
     # WorkerInfo was written (shallow layout)
-    assert meta.get_keys(f"{WORKERS}/s1") == asdict(WorkerInfo())
+    assert meta.get_keys(f"{WORKERS}/s1") == asdict(WorkerInfo()) | {"nodes": ("", [])}
 
     # Active worker node with state
     assert meta.get_key(f"{REGISTERED_WORKERS}/s1") == WorkerState.INITIALIZING
@@ -363,3 +363,16 @@ def test_a_kept_replications_addresses_outlast_the_workers_next_run(meta: FakeMe
 
     assert cluster.address_book[("r1", "a")] == "w1"
     assert cluster.address_book[("r2", "b")] == "w1"
+
+
+def test_a_workers_nodes_are_read_with_the_replication_they_belong_to(meta: FakeMetastore, cluster: Cluster):
+    cluster.register_worker("w1", state=WorkerState.AVAILABLE)
+    _, on_children = meta.children_watches[0]
+    on_children(["w1"], "")
+    cluster.keep_addresses("r1")
+    cluster.update_worker_info("w1", repid="r1", nodes=["a"])
+
+    # The nodes of w1's next run arrive before any other key of that run.
+    meta.update_key("/simulation/workers/w1/nodes", ("r2", ["b"]))
+
+    assert cluster.address_book == {("r1", "a"): "w1", ("r2", "b"): "w1"}
