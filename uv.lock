@@ -562,10 +562,10 @@ requires-dist = [
     { name = "pydantic", specifier = "~=2.12" },
     { name = "pydantic-settings", specifier = "~=2.12" },
     { name = "python-graphblas", specifier = "~=2026.11" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "scikit-learn", specifier = ">=1.5" },
-    { name = "scipy", specifier = ">=1.13" },
-    { name = "sqlalchemy", specifier = "~=2.0" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "scikit-learn", specifier = ">=1.7.2" },
+    { name = "scipy", specifier = ">=1.16.1" },
+    { name = "sqlalchemy", specifier = ">=2.0.31,<3" },
 ]
 
 [package.metadata.requires-dev]

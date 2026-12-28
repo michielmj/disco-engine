@@ -23,14 +23,15 @@ dependencies = [
   "kazoo~=2.10",
   "python-graphblas~=2026.11",
   "graphblas-algorithms~=2023.10",
-  "SQLAlchemy~=2.0",
+  "SQLAlchemy>=2.0.31,<3",  # 2.0.30 cannot be imported on Python 3.14
   "disco-tools>=0.2.0",
   "disco-data-logger>=0.2.0",
   "grpcio>=1.86.1",
   "protobuf>=7.35.1",
-  "PyYAML>=6.0",
-  "scipy>=1.13",
-  "scikit-learn>=1.5",
+  # Each of the next three is the first with a wheel for Python 3.14 on every platform.
+  "PyYAML>=6.0.3",
+  "scipy>=1.16.1",  # below 1.16 it also needs a numpy older than ours
+  "scikit-learn>=1.7.2",
 ]
 
 [dependency-groups]

@@ -4765,7 +4765,7 @@ Node name format: `"p0-{node_type}-{label_value_1}-{label_value_2}-..."`.
 up to `target_partition_count` partitions, balancing compute weight while
 minimising cross-partition event traffic.
 
-**Dependencies:** `scipy >= 1.13`, `scikit-learn >= 1.5`
+**Dependencies:** `scipy >= 1.16.1`, `scikit-learn >= 1.7.2`
 
 **Construction validates:**
 - `graph.label_matrix` is not `None`.
