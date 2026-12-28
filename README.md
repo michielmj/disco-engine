@@ -175,6 +175,17 @@ with Client.make(settings=settings) as client:
     client.submit(experiment)
 ```
 
+Nodes on different workers, of one `disco-server` or of several, exchange events through disco's
+transports, so what a node passes to `send_event` must be something Python can `pickle`.
+
+**Between several servers a run does not finish yet:** the message that carries a promise over gRPC cannot
+hold the values disco sends, the replication ends `FAILED`, and the other partitions stay `ACTIVE`. Run the
+partitions of a replication on the workers of one server.
+
+**Network:** a worker's port has no login and no encryption, and event data is `pickle`: whoever can reach the
+port can run code on the worker. ZooKeeper is open to the same. Keep worker ports and ZooKeeper on a trusted
+network only.
+
 `Client` also offers `get_experiment`, `list_experiments`, `list_replications`, `pause`, `resume`, `cancel`
 and `workers`, which returns one entry per worker with its `address`, `state` and `info`.
 
