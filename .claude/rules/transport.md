@@ -31,12 +31,13 @@ class Transport(Protocol):
 - `handles_node` must be pure and fast (no I/O).
 - `send_event` / `send_promise` may raise; the caller (NodeRuntime) decides
   whether to retry or treat failure as fatal.
-- Payloads are serialized exactly once in NodeRuntime before reaching the router.
-  Transports must not double-serialize.
+- The transports pack and unpack event data, once each (decision 0004): the
+  sending transport pickles what is not `bytes`, `IPCReceiver` unpickles.
+  NodeRuntime and the Worker do neither.
 
 ## Envelope types (Chapter 2)
 
-- EventEnvelope: repid, target_node, target_simproc, epoch, data (bytes), headers
+- EventEnvelope: repid, target_node, target_simproc, epoch, data (the node's object), headers
 - PromiseEnvelope: repid, target_node, target_simproc, seqnr, epoch, num_events
 
 ## Proto service — transport.proto
@@ -76,8 +77,7 @@ When adding new transport parameters, add them here as Pydantic fields.
 - Does NOT talk to NodeRuntime directly.
 - Converts protobuf messages → IPCEventMsg / IPCPromiseMsg and puts them on
   local queues (event_queue, promise_queue).
-- Ingress state-gating is NOT done here — it is handled by the Worker runner loop
-  when draining its ingress queues.
+- Gates on WorkerState (ENGINEERING.md 6.8.1); it does not unpack.
 
 ## Ingress path (end to end)
 
@@ -89,7 +89,6 @@ Remote GrpcTransport
 
 ## WorkerState ingress rules (Chapter 2.6)
 
-Ingress is accepted only when Worker is in: READY, ACTIVE, PAUSED.
-All other states (CREATED, AVAILABLE, RESERVED, INITIALIZING, TERMINATED,
-EXITED, BROKEN) reject or ignore ingress. The gRPC servicer itself does not
-enforce this — enforcement happens in the runner loop.
+gRPC ingress is queued when the Worker is READY, ACTIVE or PAUSED. In other
+states the servicer acknowledges and drops what is for a finished or cancelled
+partition, and refuses the rest. The runner loop checks `repid` and node on every message.

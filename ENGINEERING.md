@@ -115,7 +115,8 @@ The precise mapping between graph layers, nodes, and simprocs is described in a 
   A message carrying actual simulation data. Characteristics:
 
   - Has a simulation time `epoch` (float).
-  - Carries an opaque, already serialized payload (`bytes`).
+  - Carries the object the sending node passed. disco does not look into it; the transports pack it when it
+    leaves the worker and unpack it on the other side (6.4).
   - Can have optional `headers: dict[str, str]`.
 
 - **Promise**  
@@ -165,7 +166,7 @@ The precise mapping between graph layers, nodes, and simprocs is described in a 
 - **Envelope**  
   An immutable object used to carry events and promises across process or machine boundaries:
 
-  - `EventEnvelope` – node, simproc, epoch, serialized bytes, headers.
+  - `EventEnvelope` – node, simproc, epoch, data, headers.
   - `PromiseEnvelope` – node, simproc, seqnr, epoch, num_events.
 
   Envelopes are used by **transports**; model code and simprocs typically see only higher-level events and promises.
@@ -513,7 +514,10 @@ Each Worker process publishes structured metadata in the Metastore under:
 /simulation/workers/{worker_address}/
 ```
 
-All of these keys are written atomically using `Metastore.update_keys()`.
+Each key is written on its own. `nodes` is stored as one value, the pair
+`(repid, nodes)`: whoever reads a worker's nodes reads with them the replication
+they belong to, so Cluster needs no order between watches. `get_worker_info`
+returns the list alone.
 
 #### Metadata fields
 
@@ -522,11 +526,18 @@ All of these keys are written atomically using `Metastore.update_keys()`.
 | `expid` | UUID4 string | Experiment ID to which this worker belongs |
 | `repid` | UUID4 string | Replication ID for this worker |
 | `partition` | int | Partition index within the replication |
-| `nodes` | list[str] | Names of nodes hosted on this worker |
+| `nodes` | (str, list[str]) | The replication and the names of its nodes hosted on this worker |
 | `application_id` | UUID4 string | Identifier of the application process that spawned the worker |
 | `numa_node` | int | NUMA node on which the worker runs |
 
 Cluster treats this metadata as definitive topology information.
+
+A Worker publishes its assignment at `RESERVED`, with an empty `nodes`, and its
+nodes once they are built, before it publishes `READY`. After a run it keeps
+publishing that run's `expid`, `repid` and `partition`: `get_available` prefers
+a worker by them. `nodes` stays too when the partition `FINISHED` or was
+cancelled, because peers may still send to it (5.9). A failed partition
+publishes an empty list of nodes: that worker takes no more messages for it.
 
 #### Malformed or incomplete metadata
 
@@ -629,6 +640,10 @@ Acknowledgment structure:
 }
 ```
 
+A worker ignores instructions from before it registered: `register_worker`
+drops the desired state that an earlier process on the address left behind,
+before it publishes the worker. An instruction given afterwards is delivered.
+
 #### Subscription Model
 
 Cluster does **not** maintain any internal list of subscribers.
@@ -656,6 +671,21 @@ Semantics:
 - For each `(repid, node)`, the address identifies where the node is hosted.
 - This address may serve multiple nodes or partitions.
 - UUID4 `repid` ensures globally unique replication identifiers.
+
+A worker that ends its partition may take another replication and then no
+longer publishes the old one, while its peers still send to it. A Worker
+therefore calls `keep_addresses(repid)` when it is assigned: until the next
+call, Cluster keeps what each worker published for that replication. A newer
+publication for the same replication replaces it, also an empty one.
+
+**Are all addresses there when a worker starts?** Every worker publishes its
+nodes before it publishes `READY`, and the Orchestrator asks for `ACTIVE` only
+after it has seen all of them `READY`. ZooKeeper delivers watch events to a
+client in the order of the updates, and kazoo calls the watches on one thread,
+so while the connection holds, a worker that sees its `ACTIVE` instruction has
+all the addresses. Across a reconnect kazoo reads the watched keys again on
+separate threads, in no fixed order. A Worker therefore does not start its
+runners until its address book has every node of the replication (5.7).
 
 Cluster also exposes helper classification functions:
 
@@ -849,14 +879,21 @@ Core invariants:
 3. **Runners are created only on `READY -> ACTIVE`.**
 4. **During `ACTIVE`, the runner loop never calls setup/teardown/control helpers.**
 5. **Pending desired-state updates overwrite earlier ones (latest wins).**
+6. **An instruction that names a replication the worker is not running changes
+   nothing.** `cancel`, `pause` and `resume` (Ch 15) name one, and a partition
+   may have ended, or its worker taken another run, when they arrive. The worker
+   logs it, does not replace a pending instruction with it, and runs on. The
+   Orchestrator's `READY` and `ACTIVE` name none and keep their checks.
 
 State transitions (summary):
 
 - `RESERVED`: validate, set assignment, publish worker info, publish `RESERVED`. This is intentionally lightweight (no model/DB I/O) so the Orchestrator can wait for it synchronously.
 - `READY`: enter `INITIALIZING`, run setup (load experiment/graph/partitioning/model, create NodeRuntimes), publish `READY`. Only valid from `RESERVED`; assignment must already be bound.
-- `ACTIVE`: if coming from `READY`, create runners once; publish `ACTIVE` and set partition status ACTIVE.
+- `ACTIVE`: if coming from `READY`, wait, over as many control ticks as it takes, until the address book has
+  every node of the replication that other workers host (4.5); then create runners once. Publish `ACTIVE` and
+  set partition status ACTIVE.
 - `PAUSED`: publish `PAUSED` and set partition status PAUSED.
-- `TERMINATED`: abort run, set partition status to CANCELED (when the run was past `RESERVED`), teardown, return to `AVAILABLE`. Valid from `RESERVED`, `READY`, `ACTIVE`, or `PAUSED`.
+- `TERMINATED`: abort run, set partition status to CANCELED, teardown, return to `AVAILABLE`. Valid from `RESERVED`, `READY`, `ACTIVE`, or `PAUSED`. An instruction without a `repid` (the Orchestrator giving up a reservation) sets CANCELED only for a run past `READY`.
 - `EXITED`: teardown and stop the runner loop.
 
 ### 5.8 ExperimentStatus Lifecycle for a Partition
@@ -886,11 +923,32 @@ Classification rule of thumb:
 
 ### 5.9 Ingress and Backpressure
 
-Ingress messages arrive via IPC and gRPC and are queued for the Worker.
+Ingress messages arrive via IPC and gRPC and are queued for the Worker. The
+Worker drains the queues, promises first, and hands what `IPCReceiver` makes of
+them to the nodes (6.6.3). It knows nothing of how the data travelled.
 
 - In `ACTIVE`, ingress is drained continuously (each hot-path cycle).
-- In `READY` / `PAUSED`, ingress may be drained opportunistically (e.g. on control ticks), but timely delivery is not required for correctness because the simulation is not stepping.
-- In states where the run is not configured (`CREATED`, `AVAILABLE`, `RESERVED`, `INITIALIZING`, `TERMINATED`, `EXITED`, `BROKEN`), ingress is effectively rejected or ignored.
+- In `READY`, `PAUSED` and `AVAILABLE` it is drained on control ticks. A worker
+  that started earlier sends to one that is still `READY`, and nothing it sends
+  is lost.
+- gRPC ingress is accepted in `READY`, `ACTIVE` and `PAUSED` (6.8).
+
+A message reaches a node only if its `repid` is that of the current assignment.
+A message for a node of a replication the worker has ended is dropped without
+unpacking, and its shared memory freed: with a warning after a failure,
+otherwise silently. Any other message (an unknown node, or
+a replication the worker never had) makes the worker `BROKEN`.
+
+**Why a cancelled partition may drop messages.** The whole replication is
+cancelled, so nobody needs them. A peer that has not read its instruction yet
+must be able to go on sending; a failed partition refuses, so that its peers
+fail too.
+
+**Why a finished partition may drop messages.** A node's runner ends when every
+SimProc's `next_epoch` is at or past the duration (Ch 10, 11), and an ended
+runner is never resumed. Whatever arrives afterwards could not be processed in
+this run, in one partition either. So a slower partition may go on sending to a
+worker that has finished, also while that worker runs another replication.
 
 Backpressure is implemented by transports and queue limits.
 
@@ -1033,9 +1091,16 @@ Semantics:
   failure. Exceptions propagate up to the caller (typically `NodeRuntime`),
   which can decide whether to log, retry, or treat the failure as fatal.
 
-Transport implementations must avoid **double serialization** of payloads.
-Payloads are serialized exactly once in `NodeRuntime` before envelopes are
-handed to the router.
+**Packing event data is the transports' job** (decision 0004). A transport
+that takes an event out of the process packs its data with `pickle`, once;
+`bytes` travel as they are. The header `serialization_protocol` says that data
+was packed. `IPCReceiver` unpacks it, once, and removes the header. Neither
+`NodeRuntime` nor the Worker packs or unpacks, and data that stays inside a
+worker is passed on as the object itself.
+
+Unpacking `pickle` runs code hidden in the data. A worker's gRPC port has no
+login and no encryption, so **whoever can reach it can run code on the
+worker**. Worker ports and ZooKeeper belong on a trusted network only.
 
 
 ### 6.5 InProcessTransport
@@ -1136,12 +1201,13 @@ Event send:
 
 - Read `repid` from `envelope.repid`.
 - Resolve `addr = address_book[(repid, envelope.target_node)]`.
-- If `len(envelope.data) <= large_payload_threshold`:
+- Pack `envelope.data` if it is not `bytes` (6.4).
+- If the packed `data` is at most `large_payload_threshold` long:
   - Construct `IPCEventMsg` with `repid`, inline `data`, and `shm_name=None`.
   - Put the message on `event_queues[addr]`.
 - Else:
-  - Allocate a `SharedMemory` block of size `len(envelope.data)`.
-  - Copy `envelope.data` into the buffer.
+  - Allocate a `SharedMemory` block of the packed length.
+  - Copy the packed data into the buffer.
   - Construct `IPCEventMsg` with `repid`, `data=None`, `shm_name` set to the
     shared memory name, and `size` set to the payload length.
   - Put the message on the event queue.
@@ -1192,34 +1258,22 @@ class IPCPromiseMsg:
 
 #### 6.6.3 IPCReceiver
 
-`IPCReceiver` provides a small helper for reading from IPC queues and
-forwarding envelopes to local `NodeRuntime`s.
+`IPCReceiver` is the receiving side of both the IPC and the gRPC transport: it
+turns a queued message into a finished envelope.
 
-```python
-class IPCReceiver:
-    def __init__(
-        self,
-        nodes: Mapping[str, NodeRuntime],
-        event_queue: Queue[IPCEventMsg],
-        promise_queue: Queue[IPCPromiseMsg],
-    ) -> None:
-        ...
-```
-Responsibilities:
+- `event_envelope(msg)` reads the data from the message or from shared memory,
+  unlinks the segment, and unpacks the data.
+- `promise_envelope(msg)` builds the `PromiseEnvelope`.
+- `discard(msg)` unlinks an event's segment without reading or unpacking it.
+  The Worker uses it for every event it drops, also at teardown.
 
-- `run_event_loop()` — blocking loop: consume `IPCEventMsg` from `event_queue`,
-  reconstruct `EventEnvelope`, and call `NodeRuntime.receive_event`.
-- `run_promise_loop()` — blocking loop: consume `IPCPromiseMsg` from
-  `promise_queue`, reconstruct `PromiseEnvelope`, and call
-  `NodeRuntime.receive_promise`.
-- `_extract_event_data(msg: IPCEventMsg) -> bytes` — internal helper to restore
-  the payload from inline data or shared memory. It is responsible for closing
-  and unlinking the shared memory segment after reading to avoid leaks.
+The Worker drains its queues itself, so that promises come before events.
+`IPCReceiver` also has blocking `run_event_loop()` and `run_promise_loop()`,
+which a Worker does not use.
 
-Note: in the current design, the **Worker** often plays the role of
-"IPCReceiver" by draining its own ingress queues inside the runner loop, so
-that promises can be prioritized over events.
-
+The segments are made by one worker and unlinked by another. The workers of a
+server are started with `multiprocessing`, so they share one resource tracker.
+On Windows the sender keeps its handle open (carry-over 45).
 
 ### 6.7 gRPC Transport (Egress)
 
@@ -1440,15 +1494,16 @@ Key points:
 - It performs minimal transformation: protobuf messages → IPC message types.
 - `repid` is copied verbatim from the protobuf messages into `IPCEventMsg` and
   `IPCPromiseMsg`.
-- Ingress is accepted only while the worker is READY, ACTIVE or PAUSED; in any
-  other state the call is aborted with `FAILED_PRECONDITION`. Delivery
-  prioritization is handled by the local worker and its runner loop when
-  draining the ingress queues.
+- While the worker is READY, ACTIVE or PAUSED every message is queued, and the
+  worker sorts it out when it drains the queue (5.9). In another state a
+  message for a node whose partition here `FINISHED` or was cancelled is
+  acknowledged and dropped; anything else aborts the call with `FAILED_PRECONDITION`.
+- The ingress does not unpack event data.
 
 #### 6.8.2 Server Bootstrap
 
 A helper function starts the gRPC server for a worker. The ingress does not import the Worker: `worker` is anything
-with a `state` and an `address` (`IngressWorker` in `grpc_ingress`).
+with a `state`, an `address` and `drops_messages_for(repid, node)` (`IngressWorker` in `grpc_ingress`).
 
 ```python
 def start_grpc_server(

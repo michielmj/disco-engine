@@ -1,11 +1,13 @@
-"""Receiver loops for IPC queues."""
+"""The receiving side of the IPC and gRPC transports: queue messages to envelopes."""
 
 from __future__ import annotations
 
+import contextlib
 import pickle
 from collections.abc import Mapping
 from multiprocessing import Queue
 from multiprocessing.shared_memory import SharedMemory
+from typing import Any
 
 from tools.mp_logging import getLogger
 
@@ -48,17 +50,7 @@ class IPCReceiver:
             msg.target_simproc,
             msg.epoch,
         )
-        data = self._extract_event_data(msg)
-        envelope = EventEnvelope(
-            repid=msg.repid,
-            sender_node=msg.sender_node,
-            sender_simproc=msg.sender_simproc,
-            target_node=msg.target_node,
-            target_simproc=msg.target_simproc,
-            epoch=msg.epoch,
-            headers=msg.headers,
-            data=data,
-        )
+        envelope = self.event_envelope(msg)
         node = self._nodes.get(msg.target_node)
         if node is None:
             raise KeyError(msg.target_node)
@@ -73,7 +65,33 @@ class IPCReceiver:
             msg.epoch,
             msg.num_events,
         )
-        envelope = PromiseEnvelope(
+        envelope = self.promise_envelope(msg)
+        node = self._nodes.get(msg.target_node)
+        if node is None:
+            raise KeyError(msg.target_node)
+        node.receive_promise(envelope)
+
+    def event_envelope(self, msg: IPCEventMsg) -> EventEnvelope:
+        """
+        The envelope a node receives, with its data unpacked.
+
+        Frees the message's shared memory, so call it once per message.
+        Unpacking is pickle: it runs code hidden in the data.
+        """
+        data = self._extract_event_data(msg)
+        return EventEnvelope(
+            repid=msg.repid,
+            sender_node=msg.sender_node,
+            sender_simproc=msg.sender_simproc,
+            target_node=msg.target_node,
+            target_simproc=msg.target_simproc,
+            epoch=msg.epoch,
+            headers=msg.headers,
+            data=data,
+        )
+
+    def promise_envelope(self, msg: IPCPromiseMsg) -> PromiseEnvelope:
+        return PromiseEnvelope(
             repid=msg.repid,
             sender_node=msg.sender_node,
             sender_simproc=msg.sender_simproc,
@@ -83,12 +101,17 @@ class IPCReceiver:
             epoch=msg.epoch,
             num_events=msg.num_events,
         )
-        node = self._nodes.get(msg.target_node)
-        if node is None:
-            raise KeyError(msg.target_node)
-        node.receive_promise(envelope)
 
-    def _extract_event_data(self, msg: IPCEventMsg) -> bytes:
+    def discard(self, msg: IPCEventMsg) -> None:
+        """Drop an event without unpacking it, and free its shared memory."""
+        if msg.shm_name is None:
+            return
+        with contextlib.suppress(FileNotFoundError):
+            shm = SharedMemory(name=msg.shm_name)
+            shm.close()
+            shm.unlink()
+
+    def _extract_event_data(self, msg: IPCEventMsg) -> Any:
         """
         Side-effect: serialization_protocol header removed from msg after deserialization.
         """

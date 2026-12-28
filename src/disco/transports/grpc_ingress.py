@@ -6,10 +6,12 @@ src/disco/transports/proto/transport.proto and delivers incoming
 EventEnvelopeMsg / PromiseEnvelopeMsg into the local IPC queues
 (event_queue, promise_queue).
 
+The data stays packed here: IPCReceiver unpacks it when the Worker drains the
+queues, so it is pickled once by the sender and unpickled once.
+
 The Worker is responsible for:
-- Exposing its current WorkerState.
-- Running IPCReceiver loops (in the runner) that consume from the local
-  event/promise queues and deliver to NodeControllers.
+- Exposing its current WorkerState, and which messages nobody needs any more.
+- Draining the local event/promise queues and delivering to its nodes.
 - Prioritising promise delivery over events in the runner loop.
 """
 
@@ -30,6 +32,10 @@ from .proto import transport_pb2, transport_pb2_grpc
 logger = getLogger(__name__)
 
 
+class _Refused(Exception):
+    """A message this worker does not take in its current state."""
+
+
 class IngressWorker(Protocol):
     """What the ingress uses of the worker it receives for."""
 
@@ -38,6 +44,8 @@ class IngressWorker(Protocol):
 
     @property
     def address(self) -> str: ...
+
+    def drops_messages_for(self, repid: str, node: str) -> bool: ...
 
 
 class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
@@ -49,7 +57,9 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
         - state: WorkerState
 
     The servicer itself only:
-        - Gates ingress on WorkerState (READY / ACTIVE / PAUSED).
+        - Gates ingress on WorkerState (READY / ACTIVE / PAUSED); in another
+          state it acknowledges and drops what is for a node whose partition
+          here finished or was cancelled.
         - Converts protobuf messages to IPCEventMsg / IPCPromiseMsg.
         - Puts them on the provided multiprocessing queues.
     """
@@ -68,18 +78,23 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
     # Helpers
     # ------------------------------------------------------------------ #
 
-    def _check_ingress_allowed(self, context: grpc.ServicerContext) -> None:
+    def _takes(self, repid: str, node: str) -> bool:
         """
-        Ensure that the Worker is in a state that accepts ingress.
+        Whether to queue a message for this node.
 
-        Allowed: READY, ACTIVE, PAUSED.
-        Others: abort with FAILED_PRECONDITION.
+        In READY, ACTIVE and PAUSED every message is queued, and the worker
+        sorts it out when it drains the queue. In another state a message for
+        a node whose partition here finished or was cancelled is acknowledged
+        and dropped, so that a peer can go on; anything else raises _Refused.
         """
-        state = self._worker.state
-        if state not in (WorkerState.READY, WorkerState.ACTIVE, WorkerState.PAUSED):
-            msg = f"Worker not accepting ingress in state={state.name}"
-            logger.warning("Ingress rejected: %s", msg)
-            context.abort(grpc.StatusCode.FAILED_PRECONDITION, msg)
+        state = self._worker.state  # read first: finishing is recorded before the state changes
+        if state in (WorkerState.READY, WorkerState.ACTIVE, WorkerState.PAUSED):
+            return True
+        if self._worker.drops_messages_for(repid, node):
+            return False
+        msg = f"Worker not accepting ingress in state={state.name}"
+        logger.warning("Ingress rejected: %s", msg)
+        raise _Refused(msg)
 
     # ------------------------------------------------------------------ #
     # RPC methods
@@ -90,7 +105,7 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
         Client-streaming RPC for events.
 
         We:
-        - Check that ingress is allowed.
+        - Check for each message that ingress is allowed.
         - For each EventEnvelopeMsg:
             - Convert to IPCEventMsg (inline payload only; no SharedMemory).
             - Put onto the local event_queue.
@@ -98,11 +113,11 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
         Any exception while enqueueing aborts the RPC with an INTERNAL
         error, making the failure visible to the sender.
         """
-        self._check_ingress_allowed(context)
-
         count = 0
         try:
             for msg in request_iterator:
+                if not self._takes(msg.repid, msg.target_node):
+                    continue
                 headers = dict(msg.headers)
                 data = bytes(msg.data)  # ensure bytes type
                 ipc_msg = IPCEventMsg(
@@ -132,6 +147,8 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
                 self._event_queue.put(ipc_msg)
                 count += 1
 
+        except _Refused as exc:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except Exception as exc:
             logger.exception("Error while ingesting events via gRPC: %s", exc)
             context.abort(
@@ -146,7 +163,7 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
         Client-streaming RPC for promises.
 
         We:
-        - Check that ingress is allowed.
+        - Check for each message that ingress is allowed.
         - For each PromiseEnvelopeMsg:
             - Convert to IPCPromiseMsg.
             - Put onto the local promise_queue.
@@ -156,11 +173,11 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
         RESOURCE_EXHAUSTED so that the sender-side GrpcTransport can
         apply its retry policy.
         """
-        self._check_ingress_allowed(context)
-
         count = 0
         try:
             for request in request_iterator:
+                if not self._takes(request.repid, request.target_node):
+                    continue
                 ipc_msg = IPCPromiseMsg(
                     repid=request.repid,
                     sender_node=request.sender_node,
@@ -187,6 +204,8 @@ class DiscoTransportServicer(transport_pb2_grpc.DiscoTransportServicer):
                 self._promise_queue.put(ipc_msg)
                 count += 1
 
+        except _Refused as exc:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(exc))
         except Exception as exc:
             logger.exception("Error while ingesting promise via gRPC: %s", exc)
             context.abort(

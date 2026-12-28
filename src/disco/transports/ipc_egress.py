@@ -79,7 +79,7 @@ class IPCTransport(Transport):
             data, serialization_protocol = self._serializer(envelope.data)
             headers = headers | {"serialization_protocol": serialization_protocol}
 
-        if len(envelope.data) <= self._large_payload_threshold:
+        if len(data) <= self._large_payload_threshold:
             msg = IPCEventMsg(
                 repid=envelope.repid,
                 sender_node=envelope.sender_node,
@@ -90,7 +90,7 @@ class IPCTransport(Transport):
                 headers=headers,
                 data=data,
                 shm_name=None,
-                size=len(envelope.data),
+                size=len(data),
             )
             queue.put(msg)
         else:
