@@ -1,6 +1,7 @@
 # src/disco/worker.py
 from __future__ import annotations
 
+import logging
 import traceback
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
@@ -18,7 +19,6 @@ from tools.mp_logging import getLogger
 from .cluster import Cluster, DesiredWorkerState, WorkerState
 from .config import AppSettings
 from .database import SessionManager
-from .envelopes import EventEnvelope, PromiseEnvelope
 from .exceptions import DiscoError, DiscoRuntimeError
 from .experiments import Experiment, ExperimentStatus, ExperimentStore
 from .graph import Graph, load_graph_for_scenario
@@ -32,6 +32,7 @@ from .transports.grpc_transport import GrpcTransport
 from .transports.inprocess import InProcessTransport
 from .transports.ipc_egress import IPCTransport
 from .transports.ipc_messages import IPCEventMsg, IPCPromiseMsg
+from .transports.ipc_receiver import IPCReceiver
 
 logger = getLogger(__name__)
 
@@ -192,6 +193,17 @@ class Worker:
         # Keep dict identity stable; mutate contents only.
         self._nodes: dict[str, NodeRuntime] = {}
 
+        # The replications this worker has ended: repid -> (its nodes, whether
+        # the partition FINISHED). Messages for them can still arrive.
+        self._ended: dict[str, tuple[frozenset[str], bool]] = {}
+
+        # The receiving side of the IPC and gRPC transports.
+        self._receiver = IPCReceiver(
+            nodes=self._nodes,
+            event_queue=self._ingress_event_queue,
+            promise_queue=self._ingress_promise_queue,
+        )
+
         # Router and data logger (exist for worker lifetime, but dlogger is per-run).
         self._router: Router
         self._dlogger: DataLogger | None = None
@@ -296,6 +308,14 @@ class Worker:
         Exposes current worker state. Intended mainly for diagnostics.
         """
         return self._state
+
+    def has_finished(self, repid: str, node: str) -> bool:
+        """
+        Whether this worker ran the partition that holds ``node`` to FINISHED.
+        Called from the gRPC threads too.
+        """
+        nodes, finished = self._ended.get(repid, (frozenset(), False))
+        return finished and node in nodes
 
     # ------------------------------------------------------------------ #
     # Cluster / registration
@@ -434,6 +454,7 @@ class Worker:
         self._set_partition_status_locked(status)
 
         # 2) cleanup resources
+        self._record_ended_locked(finished=status == ExperimentStatus.FINISHED)
         self._teardown_run_locked()
 
         # 3) worker lifecycle bookkeeping
@@ -507,11 +528,11 @@ class Worker:
 
                     continue
 
-                if state in (WorkerState.READY, WorkerState.PAUSED):
+                if state in (WorkerState.AVAILABLE, WorkerState.READY, WorkerState.PAUSED):
                     # Design note:
-                    # - Delivering messages here is not critical, but it is harmless and may reduce
-                    #   backlog when switching back to ACTIVE. If you want strictly "no overhead"
-                    #   outside ACTIVE, you could move this drain into ACTIVE only.
+                    # - In READY a peer that is already ACTIVE sends to this worker.
+                    # - In AVAILABLE what arrives for an ended replication is dropped, which
+                    #   frees its shared memory.
                     self._drain_ingress()
 
                     # READY: no runners should exist (created only in READY->ACTIVE).
@@ -558,52 +579,53 @@ class Worker:
                 break
             self._deliver_ingress_event(cast(IPCEventMsg, msg))
 
+    def _ingress_node(self, kind: str, repid: str, node_name: str) -> NodeRuntime | None:
+        """
+        The NodeRuntime a message is for, or None if it must not be delivered.
+
+        A node only receives messages of its own replication. A message for a
+        replication this worker has ended is dropped. Anything else means that
+        routing is wrong: the worker goes BROKEN.
+        """
+        assignment = self._assignment
+        if assignment is not None and assignment.repid == repid:
+            node = self._nodes.get(node_name)
+            if node is not None:
+                return node
+        else:
+            nodes, finished = self._ended.get(repid, (frozenset(), False))
+            if node_name in nodes:
+                logger.log(
+                    logging.DEBUG if finished else logging.WARNING,
+                    "Worker %s dropped a late %s for node %r of ended replication %s",
+                    self._name,
+                    kind,
+                    node_name,
+                    repid,
+                )
+                return None
+
+        with self._lock:
+            self._transition_to_broken_locked(
+                reason=f"Received {kind} for unknown node {node_name!r} of replication {repid}"
+            )
+        return None
+
     def _deliver_ingress_event(self, msg: IPCEventMsg) -> None:
         """
-        Convert IPCEventMsg -> EventEnvelope and deliver to target NodeRuntime.
+        Deliver an event from the ingress queue to its NodeRuntime.
 
-        Error policy:
-        - Unknown target node / malformed payload: worker BROKEN (routing invariant violated).
-        - NodeRuntime.receive_event exception: worker BROKEN (runtime invariants violated).
-
-        Note: These errors are treated as worker-fatal because they indicate corruption
-        or a fundamental mismatch in the worker's runtime setup vs messages being routed.
+        Unpacking and NodeRuntime.receive_event failures are worker-fatal: they
+        indicate corruption or a mismatch between the runtime setup and the
+        messages being routed.
         """
-        node = self._nodes.get(msg.target_node)
+        node = self._ingress_node("event", msg.repid, msg.target_node)
         if node is None:
-            with self._lock:
-                self._transition_to_broken_locked(
-                    reason=f"Received event for unknown node {msg.target_node!r}"
-                )
+            self._receiver.discard(msg)
             return
-
-        if msg.shm_name is not None:
-            with self._lock:
-                self._transition_to_broken_locked(
-                    reason=f"Unexpected shared-memory event payload for node {msg.target_node!r}"
-                )
-            return
-
-        if msg.data is None:
-            with self._lock:
-                self._transition_to_broken_locked(
-                    reason=f"IPCEventMsg missing payload for node {msg.target_node!r}"
-                )
-            return
-
-        envelope = EventEnvelope(
-            repid=msg.repid,
-            sender_node=msg.sender_node,
-            sender_simproc=msg.sender_simproc,
-            target_node=msg.target_node,
-            target_simproc=msg.target_simproc,
-            epoch=msg.epoch,
-            data=msg.data,
-            headers=msg.headers,
-        )
 
         try:
-            node.receive_event(envelope)
+            node.receive_event(self._receiver.event_envelope(msg))
         except Exception as exc:
             with self._lock:
                 self._transition_to_broken_locked(
@@ -612,31 +634,16 @@ class Worker:
 
     def _deliver_ingress_promise(self, msg: IPCPromiseMsg) -> None:
         """
-        Convert IPCPromiseMsg -> PromiseEnvelope and deliver to target NodeRuntime.
+        Deliver a promise from the ingress queue to its NodeRuntime.
 
-        Same policy as events: failures here indicate corrupted routing/invariants.
+        Same policy as events.
         """
-        node = self._nodes.get(msg.target_node)
+        node = self._ingress_node("promise", msg.repid, msg.target_node)
         if node is None:
-            with self._lock:
-                self._transition_to_broken_locked(
-                    reason=f"Received promise for unknown node {msg.target_node!r}"
-                )
-                return
-
-        envelope = PromiseEnvelope(
-            repid=msg.repid,
-            sender_node=msg.sender_node,
-            sender_simproc=msg.sender_simproc,
-            target_node=msg.target_node,
-            target_simproc=msg.target_simproc,
-            seqnr=msg.seqnr,
-            epoch=msg.epoch,
-            num_events=msg.num_events,
-        )
+            return
 
         try:
-            node.receive_promise(envelope)
+            node.receive_promise(self._receiver.promise_envelope(msg))
         except Exception as exc:
             with self._lock:
                 self._transition_to_broken_locked(
@@ -658,9 +665,10 @@ class Worker:
                 break
         while True:
             try:
-                self._ingress_event_queue.get_nowait()
+                msg = self._ingress_event_queue.get_nowait()
             except Empty:
                 break
+            self._receiver.discard(msg)
 
     # ------------------------------------------------------------------ #
     # Desired-state application (runner thread only)
@@ -764,6 +772,8 @@ class Worker:
                 raise WorkerError("RESERVED requires an assignment")
 
             self._assignment = new_assignment
+            self._ended.pop(new_assignment.repid, None)
+            self._cluster.keep_addresses(new_assignment.repid)
             self._update_worker_info_locked()
             self._set_state_locked(WorkerState.RESERVED)
             return
@@ -795,6 +805,18 @@ class Worker:
                 raise WorkerError(f"Cannot transition to ACTIVE from {self._state.name}")
 
             if self._state == WorkerState.READY:
+                missing = self._unaddressed_nodes_locked()
+                if missing:
+                    # Another worker's nodes have not arrived here yet, which can
+                    # happen across a ZooKeeper reconnect. Try again next tick.
+                    logger.info(
+                        "Worker %s waits to start: no address yet for %d nodes, e.g. %r",
+                        self._name,
+                        len(missing),
+                        missing[0],
+                    )
+                    self._pending_desired = desired
+                    return
                 self._start_runners_locked()
 
             self._update_worker_info_locked()
@@ -825,6 +847,8 @@ class Worker:
                 self._set_partition_status_locked(ExperimentStatus.CANCELED)
 
             self._set_state_locked(WorkerState.TERMINATED)
+            self._withdraw_nodes_locked()
+            self._record_ended_locked(finished=False)
             self._teardown_run_locked()
             self._assignment = None
             self._update_worker_info_locked()
@@ -870,6 +894,8 @@ class Worker:
                 self._experiment is None
                 or self._experiment_expid != assignment.expid
                 or self._experiment_partition != assignment.partition
+                # the cached experiment may be older than this replication
+                or assignment.repid not in self._experiment.replications
             ):
                 self._experiment = self._exp_store.load(assignment.expid)
                 self._experiment_expid = assignment.expid
@@ -1100,23 +1126,54 @@ class Worker:
     # Cluster state helpers / BROKEN transition
     # ------------------------------------------------------------------ #
 
+    def _unaddressed_nodes_locked(self) -> list[str]:
+        """
+        The replication's nodes on other workers that the address book lacks.
+        """
+        if self._node_specs is None:
+            return []
+        repid = self._require_assignment_locked().repid
+        address_book = self._cluster.address_book
+        return [n for n in self._node_specs if n not in self._nodes and (repid, n) not in address_book]
+
+    def _record_ended_locked(self, *, finished: bool) -> None:
+        """
+        Remember the nodes of the replication that ends, for messages that still
+        arrive. Call before teardown, and before the state changes.
+        """
+        repid = self._require_assignment_locked().repid
+        self._ended[repid] = (frozenset(self._nodes), finished)
+
+    def _withdraw_nodes_locked(self) -> None:
+        """
+        Publish that this worker takes no more messages for its replication. Not
+        for a FINISHED partition: its peers may still send to it.
+        """
+        try:
+            self._cluster.update_worker_info(worker=self.address, nodes=[])
+        except Exception as exc:
+            raise WorkerError(f"Failed to update WorkerInfo in Cluster: {exc!r}") from exc
+
     def _update_worker_info_locked(self) -> None:
         """
-        Publish (expid, repid, partition) to cluster WorkerInfo.
+        Publish (expid, repid, partition, nodes) to cluster WorkerInfo.
 
         Called after:
-        - assignment set (READY)
-        - assignment cleared (AVAILABLE)
-        - transitions where controller needs to see current attachment
+        - assignment set (RESERVED): no nodes yet
+        - nodes built (READY)
+        - assignment cleared (AVAILABLE): publishes nothing, so that the last
+          run stays published
         """
         expid: str | None = None
         repid: str | None = None
         partition: int | None = None
+        nodes: list[str] | None = None
 
         if self._assignment is not None:
             expid = self._assignment.expid
             repid = self._assignment.repid
             partition = self._assignment.partition
+            nodes = list(self._nodes)
 
         try:
             self._cluster.update_worker_info(
@@ -1124,6 +1181,7 @@ class Worker:
                 partition=partition,
                 expid=expid,
                 repid=repid,
+                nodes=nodes,
             )
         except Exception as exc:
             # If we cannot report worker info, control plane becomes unreliable.
@@ -1225,6 +1283,8 @@ class Worker:
             return
 
         # Cleanly stop this run and go back to AVAILABLE.
+        self._withdraw_nodes_locked()
+        self._record_ended_locked(finished=False)
         self._teardown_run_locked()
         self._assignment = None
         self._update_worker_info_locked()

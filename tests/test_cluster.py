@@ -350,3 +350,16 @@ def test_on_desired_state_change_writes_ack_on_error(meta: FakeMetastore, cluste
     assert ack["request_id"] == desired_obj.request_id
     assert ack["success"] is False
     assert ack["error"] == "boom"
+
+
+def test_a_kept_replications_addresses_outlast_the_workers_next_run(meta: FakeMetastore, cluster: Cluster):
+    cluster.register_worker("w1", state=WorkerState.AVAILABLE)
+    _, on_children = meta.children_watches[0]
+    on_children(["w1"], "")
+    cluster.keep_addresses("r1")
+    cluster.update_worker_info("w1", repid="r1", nodes=["a"])
+
+    cluster.update_worker_info("w1", repid="r2", nodes=["b"])  # w1 takes another run
+
+    assert cluster.address_book[("r1", "a")] == "w1"
+    assert cluster.address_book[("r2", "b")] == "w1"

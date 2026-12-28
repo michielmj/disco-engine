@@ -99,6 +99,11 @@ class Cluster:
         self._address_book: dict[tuple[str, str], str] = {}
         self._address_book_uptodate = False
 
+        # The replication whose addresses are kept (see keep_addresses), and
+        # the nodes each worker published for it.
+        self._kept_repid: str | None = None
+        self._kept_nodes: dict[str, list[str]] = {}
+
         # Watch registered workers list
         self.meta.watch_members_with_callback(REGISTERED_WORKERS, self._watch_children)
 
@@ -123,6 +128,7 @@ class Cluster:
                 self._worker_state.pop(address, None)
                 self._worker_nodes.pop(address, None)
                 self._worker_repids.pop(address, None)
+                self._kept_nodes.pop(address, None)
                 self._address_book_uptodate = False
 
             for address in appends:
@@ -137,12 +143,12 @@ class Cluster:
                     partial(self._watch_worker_state, address),
                 )
                 self.meta.watch_with_callback(
-                    f"{WORKERS}/{address}/nodes",
-                    partial(self._watch_worker_nodes, address),
-                )
-                self.meta.watch_with_callback(
                     f"{WORKERS}/{address}/repid",
                     partial(self._watch_worker_repid, address),
+                )
+                self.meta.watch_with_callback(
+                    f"{WORKERS}/{address}/nodes",
+                    partial(self._watch_worker_nodes, address),
                 )
 
             # Any change might affect address_book and availability
@@ -174,6 +180,8 @@ class Cluster:
                 return False
 
             self._worker_nodes[address] = nodes or []
+            if self._worker_repids.get(address) == self._kept_repid:
+                self._kept_nodes[address] = self._worker_nodes[address]
             self._address_book_uptodate = False
 
         return True
@@ -195,6 +203,24 @@ class Cluster:
     # Public properties
     # ------------------------------------------------------------------ #
 
+    def keep_addresses(self, repid: str) -> None:
+        """
+        Keep the addresses of one replication until another one is kept.
+
+        A worker that ends its partition may take another replication, and then
+        no longer publishes this one. Its peers still send to it, so they need
+        the address it had. What a worker publishes for the kept replication
+        replaces what it published before, also an empty list of nodes.
+        """
+        with self._lock:
+            self._kept_repid = repid
+            self._kept_nodes = {
+                address: self._worker_nodes.get(address, [])
+                for address, published in self._worker_repids.items()
+                if published == repid
+            }
+            self._address_book_uptodate = False
+
     @property
     def address_book(self) -> Mapping[tuple[str, str], str]:
         """
@@ -203,6 +229,10 @@ class Cluster:
         with self._lock:
             if not self._address_book_uptodate:
                 address_book: dict[tuple[str, str], str] = {}
+                if self._kept_repid is not None:
+                    for address, nodes in self._kept_nodes.items():
+                        for node in nodes:
+                            address_book[(self._kept_repid, node)] = address
                 for address, nodes in self._worker_nodes.items():
                     repid = self._worker_repids.get(address, "")
                     for node in nodes:
@@ -211,8 +241,9 @@ class Cluster:
                 self._address_book = address_book
                 self._address_book_uptodate = True
 
-            # Return a read-only view
-            return MappingProxyType(dict(self._address_book))
+            # A read-only view, without a copy: transports read this for every
+            # message, and a rebuild makes a new dict.
+            return MappingProxyType(self._address_book)
 
     @property
     def worker_states(self) -> Mapping[str, WorkerState]:
@@ -284,6 +315,11 @@ class Cluster:
         registered_path = f"{REGISTERED_WORKERS}/{worker}"
         if registered_path in self.meta:
             raise RuntimeError(f"Worker {worker} already registered.")
+
+        # An instruction that is still there was given to an earlier process on
+        # this address. It is dropped before the worker is registered, so that
+        # none given to this one can be lost.
+        self.meta.drop_key(f"{DESIRED_STATE}/{worker}/desired")
 
         # Initialize default status under WORKERS/<worker>
         self.meta.update_keys(f"{WORKERS}/{worker}", asdict(WorkerInfo()))

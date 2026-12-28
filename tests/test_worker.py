@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing import Queue
+from multiprocessing.shared_memory import SharedMemory
 from typing import Any, ClassVar
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 import disco.worker as worker_mod
 from disco.cluster import WorkerState
 from disco.experiments import ExperimentStatus
+from disco.transports.ipc_messages import IPCEventMsg
 
 # -----------------------------
 # Fakes / test helpers
@@ -27,6 +29,8 @@ class FakeCluster:
         self.worker_state_calls: list[tuple[str, WorkerState]] = []
         self.worker_info_calls: list[tuple[str, int | None, str | None, str | None]] = []
         self._desired_cb: dict[str, Callable[[Any], str | None]] = {}
+        self.address_book: dict[tuple[str, str], str] = {}
+        self.published_nodes: list[list[str] | None] = []
 
     def register_worker(self, worker: str, state: WorkerState) -> None:
         self.register_calls.append((worker, state))
@@ -41,11 +45,16 @@ class FakeCluster:
         self,
         *,
         worker: str,
-        partition: int | None,
-        expid: str | None,
-        repid: str | None,
+        partition: int | None = None,
+        expid: str | None = None,
+        repid: str | None = None,
+        nodes: list[str] | None = None,
     ) -> None:
+        self.published_nodes.append(nodes)
         self.worker_info_calls.append((worker, partition, expid, repid))
+
+    def keep_addresses(self, repid: str) -> None:
+        pass
 
     def on_desired_state_change(self, worker: str, cb: Callable[[Any], str | None]) -> None:
         self._desired_cb[worker] = cb
@@ -631,3 +640,85 @@ def test_worker_initializes_every_node_with_the_experiments_node_params(
     assert len(_InitRecorder.instances) == 2
     for rt in _InitRecorder.instances:
         assert rt.initialized_with == [node_params]
+
+
+# -----------------------------
+# Rules for nodes on different workers
+# -----------------------------
+
+
+def _event_msg(repid: str, node: str, shm_name: str | None = None) -> IPCEventMsg:
+    data = None if shm_name else b"x"
+    return IPCEventMsg(repid, "s", "supply", node, "supply", 1.0, {}, data, shm_name, 1)
+
+
+def test_a_worker_starts_only_when_it_has_an_address_for_every_node(worker_env):
+    w, cluster, _store, _ev_q, _pr_q = worker_env
+    w._state = WorkerState.READY
+    w._assignment = worker_mod.Assignment(expid="e1", repid="rep1", partition=0)
+    w._experiment = FakeExperiment()
+    w._nodes["here"] = FakeNodeRuntime(gen_yield_n_then_stop(1))
+    w._node_specs = {"here": object(), "there": object()}  # type: ignore[dict-item]
+    w._on_desired_state_change(FakeDesired(request_id="a", state=WorkerState.ACTIVE))
+
+    with w._lock:
+        w._apply_pending_desired_locked()
+    assert w.state == WorkerState.READY
+
+    cluster.address_book[("rep1", "there")] = "w2"
+    with w._lock:
+        w._apply_pending_desired_locked()  # the next control tick
+    assert w.state == WorkerState.ACTIVE
+
+
+def test_a_node_only_receives_messages_of_its_own_replication(worker_env):
+    w, _cluster, _store, _ev_q, _pr_q = worker_env
+    old = FakeNodeRuntime(gen_yield_n_then_stop(1))
+    w._assignment = worker_mod.Assignment(expid="e1", repid="rep1", partition=0)
+    w._nodes["n"] = old
+    with w._lock:
+        w._record_ended_locked(finished=True)
+    new = FakeNodeRuntime(gen_yield_n_then_stop(1))
+    w._assignment = worker_mod.Assignment(expid="e1", repid="rep2", partition=0)
+    w._nodes["n"] = new
+
+    w._deliver_ingress_event(_event_msg("rep1", "n"))
+    assert new.events == []
+    assert w.state != WorkerState.BROKEN
+    w._deliver_ingress_event(_event_msg("rep2", "n"))
+    assert len(new.events) == 1
+
+    w._deliver_ingress_event(_event_msg("rep3", "n"))  # a replication it never had
+    assert w.state == WorkerState.BROKEN
+    assert len(new.events) == 1
+
+
+@pytest.mark.parametrize("end", ["failed", "terminated"])
+def test_a_partition_that_did_not_finish_withdraws_its_nodes(worker_env, end):
+    w, cluster, _store, _ev_q, _pr_q = worker_env
+    w._state = WorkerState.ACTIVE
+    w._assignment = worker_mod.Assignment(expid="e1", repid="rep1", partition=0)
+    w._nodes["n"] = FakeNodeRuntime(gen_yield_n_then_stop(1))
+
+    with w._lock:
+        if end == "failed":
+            w._fail_partition_locked(ValueError("boom"), where="test")
+        else:
+            w._apply_desired_locked(FakeDesired(request_id="t", state=WorkerState.TERMINATED))
+
+    assert [] in cluster.published_nodes
+    assert not w.has_finished("rep1", "n")
+
+
+def test_clearing_the_queues_frees_the_shared_memory(worker_env):
+    w, _cluster, _store, ev_q, _pr_q = worker_env
+    shm = SharedMemory(create=True, size=1)
+    shm.close()
+    ev_q.put(_event_msg("rep1", "n", shm_name=shm.name))
+    time.sleep(0.1)  # the queue's feeder thread
+
+    with w._lock:
+        w._clear_ingress_queues_locked()
+
+    with pytest.raises(FileNotFoundError):
+        SharedMemory(name=shm.name)
