@@ -125,8 +125,9 @@ print(experiment.status.name)
 ```
 
 What the nodes record is written by
-[disco-data-logger](https://github.com/michielmj/disco-data-logger) to a folder `<expid>/<repid>` under the
-setting `data_logger.path`. To prepare a scenario: create the tables (`db_install(model.orm, engine)` and
+[disco-data-logger](https://github.com/michielmj/disco-data-logger). A `TestRun` writes to the folder
+`<expid>/<repid>` under the setting `data_logger.path`, unless you give it a `DataLogger` of your own, as the
+example does. A server writes to `<expid>/<repid>/<partition>`: one folder for each partition. To prepare a scenario: create the tables (`db_install(model.orm, engine)` and
 `create_graph_schema(engine)`), load your data into the model's tables by your own means, then build the graph
 with `graph_from_model(engine, scenario_id, model)` and store it with `store_graph(session, graph)`
 (`replace=True` to overwrite a scenario). The example does this in `my_model_pkg/scenario.py`.
@@ -178,7 +179,14 @@ with Client.make(settings=settings) as client:
 Nodes on different workers, of one `disco-server` or of several, exchange events through disco's
 transports, so what a node passes to `send_event` must be something Python can `pickle`.
 
-All servers of a cluster run the same disco version.
+**If you run more than one server:**
+
+- Every server of a cluster **must** run the same disco version.
+- One message between servers may be 4 MB (4,194,304 bytes) at most, or the replication fails. To raise the
+  limit, give every server `max_receive_message_bytes` under `[grpc]` in its config file, or the environment
+  variable `DISCO_GRPC__MAX_RECEIVE_MESSAGE_BYTES`, as a number of bytes.
+- If one partition of a replication fails, the others keep waiting for it and their workers stay occupied until
+  you cancel the replication (`Client.cancel`).
 
 **Network:** a worker's port has no login and no encryption, and event data is `pickle`: whoever can reach the
 port can run code on the worker. ZooKeeper is open to the same. Keep worker ports and ZooKeeper on a trusted

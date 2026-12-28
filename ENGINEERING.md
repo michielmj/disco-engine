@@ -1292,20 +1292,24 @@ large as `MAX_UINT32`, and a version that declares it `int32` reads that as -1.
 ```proto
 message EventEnvelopeMsg {
   string repid          = 1;
-  string target_node    = 2;
-  string target_simproc = 3;
-  double epoch          = 4;
-  bytes data            = 5;
-  map<string, string> headers = 6;
+  string sender_node    = 2;
+  string sender_simproc = 3;
+  string target_node    = 4;
+  string target_simproc = 5;
+  double epoch          = 6;
+  bytes data            = 7;
+  map<string, string> headers = 8;
 }
 
 message PromiseEnvelopeMsg {
   string repid          = 1;
-  string target_node    = 2;
-  string target_simproc = 3;
-  int64 seqnr           = 4;
-  double epoch          = 5;
-  uint32 num_events     = 6;
+  string sender_node    = 2;
+  string sender_simproc = 3;
+  string target_node    = 4;
+  string target_simproc = 5;
+  int64 seqnr           = 6;
+  double epoch          = 7;
+  uint32 num_events     = 8;
 }
 
 message TransportAck {

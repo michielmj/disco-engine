@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
+import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 import grpc  # type: ignore[import]
 
@@ -247,3 +250,28 @@ def test_send_promise_success_without_retry() -> None:
     assert msg.seqnr == 42
     assert msg.epoch == 7.5
     assert msg.num_events == 3
+
+
+# ---------------------------------------------------------------------------
+# Rule: the declared minimums are ones the generated code accepts (decision 0005)
+# ---------------------------------------------------------------------------
+
+
+def test_declared_minimums_meet_what_the_generated_code_demands() -> None:
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = dict(d.split(">=") for d in pyproject["project"]["dependencies"] if ">=" in d)
+    generated = Path(transport_pb2.__file__).parent
+
+    grpc_code = (generated / "transport_pb2_grpc.py").read_text(encoding="utf-8")
+    grpc_demand = re.search(r"GRPC_GENERATED_VERSION = '([\d.]+)'", grpc_code)
+    protobuf_code = (generated / "transport_pb2.py").read_text(encoding="utf-8")
+    protobuf_demand = re.search(
+        r"ValidateProtobufRuntimeVersion\(\s*[\w.]+,\s*(\d+),\s*(\d+),\s*(\d+)", protobuf_code
+    )
+    assert grpc_demand and protobuf_demand
+
+    def version(text: str) -> tuple[int, ...]:
+        return tuple(int(part) for part in text.split("."))
+
+    assert version(declared["grpcio"]) >= version(grpc_demand[1])
+    assert version(declared["protobuf"]) >= version(".".join(protobuf_demand.groups()))

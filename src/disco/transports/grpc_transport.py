@@ -69,7 +69,7 @@ class GrpcTransport(Transport):
       earlier by the Router.
     - Maintain per-address gRPC channels and stubs.
     - Send events via client-streaming RPC (SendEvents).
-    - Send promises via unary RPC (SendPromise) with backoff and retry.
+    - Send promises via client-streaming RPC (SendPromise) with backoff and retry.
     - On persistent promise delivery failure, log and mark the sender
       Worker as BROKEN.
     """

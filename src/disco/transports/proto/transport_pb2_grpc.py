@@ -5,7 +5,7 @@ import warnings
 
 from disco.transports.proto import transport_pb2 as disco_dot_transports_dot_proto_dot_transport__pb2
 
-GRPC_GENERATED_VERSION = '1.85.3'
+GRPC_GENERATED_VERSION = '1.86.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
