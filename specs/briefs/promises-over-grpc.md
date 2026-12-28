@@ -57,3 +57,62 @@ Read decisions 0003 and 0004 and `ENGINEERING.md` Ch 6.7 and 6.8 first.
   for the owner".
 - The branch is pushed, with a Surfaced decisions commit whose Evidence lines
   give the test counts, each mutation and its result, and what using it showed.
+
+## Round 1 (2026-12-28): the newest gRPC and protobuf, and the documents
+
+The review of `c8662c6` found 0 FAIL. This round brings the versions along
+(decision 0005, read it first) and corrects documents. No re-review follows:
+everything is prescribed, and the architect checks the diff and the evidence.
+
+1. **Versions** (prescribed).
+
+   <finding>
+   Regenerating the stubs raises what they require at import to grpcio 1.85.3
+   and protobuf 7.35.1, while `pyproject.toml` declares `grpcio>=1.60` and
+   `protobuf>=4.25`.
+   </finding>
+
+   - Lock the latest `grpcio`, `grpcio-tools` and `protobuf`, and only these:
+     `uv lock --upgrade-package <name>` for each. On 2026-12-28 those are
+     1.86.1, 1.86.1 and 7.37.1; all have wheels for CPython 3.14 and 3.15 on
+     our three platforms. If the lock changes anything that they do not need,
+     say what and why.
+   - Regenerate the stubs with them.
+   - Declare as minimum what the generated code demands: `grpcio` and
+     `grpcio-tools` at the generator's version, `protobuf` at the version in
+     `transport_pb2.py`. No upper limit: protobuf supports older generated
+     code on newer runtimes, until at least 8.x
+     ([guarantee](https://protobuf.dev/support/cross-version-runtime-guarantee/)).
+   - A test compares both declared minimums with what the generated files
+     demand, read from the files. Reason: they were wrong from the first
+     commit. Show it failing with an old minimum.
+   - gRPC is on a data path. Measure events and promises per second between
+     two processes over gRPC, with the versions locked on staging and with the
+     new ones, about a minute in all, the two alternated and repeated. Give
+     the numbers and their spread. A slowdown is escalated.
+
+2. **The README on several servers** (prescribed). After "exchange events
+   through disco's transports", for somebody who runs more than one server:
+   - every server of a cluster *must* run the same disco version;
+   - one message between servers may be 4 MB at most, or the replication
+     fails; which setting raises it, by the name an operator types. Try that
+     name: an event of 5 MB then arrives;
+   - if one partition fails, the others keep waiting and their workers stay
+     occupied until the replication is cancelled (carry-over 47).
+
+3. **Documents that do not match the code** (prescribed).
+   - `README.md`: the folder with the records. Check what a server and what a
+     `TestRun` each write, and say that.
+   - `ENGINEERING.md` 6.7.1: the messages as they are in `transport.proto`,
+     sender fields and numbers included.
+   - `SendPromise` is client-streaming, not unary: the class docstring in
+     `grpc_transport.py`, and two places in `.claude/rules/transport.md`.
+   - Carry-over 48: it has now been seen, with your 5 MB event.
+   - A new carry-over: the regeneration command in `CLAUDE.md` does not write
+     `transport_pb2.pyi`, so a new field would be missed there. Bring the
+     `.pyi` up to date yourself if the new generator changes it. `CLAUDE.md`
+     itself stays as it is; that change is the owner's.
+
+**Done when** the checks pass on Linux on the new head, the example has run to
+`FINISHED` once more over two servers with your hand-made division, and the
+Evidence lines give the test counts, the mutation and the measurement.
