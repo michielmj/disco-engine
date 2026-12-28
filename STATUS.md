@@ -13,7 +13,7 @@ This is where the work stands. Specs say *what* (`specs/`); this file says
 | Dependencies do their own work (decision 0002) | `dependency-fixes` | landed in `staging`, 2026-11-26: process change (#57), `dependency-fixes` (#59) | none (owner's direction, 2026-11-26) | `dependency-fixes`: 0 FAIL; the architect read the production diff and corrected two doc observations before landing. Closed carry-overs 15, 17, 18. Fill 418 → 45 ms (2,000 small frames); cycle check 113 s → 18 ms (100k chain); topology 0.83–1.24 → 0.63–0.72 s. |
 | The example model simulates a working supply chain | `example-model` | landed in `staging` (#71), 2026-12-23 | 02 | owner, 2026-12-23: "Let's do requirement 02 now." 2 FAIL, round 1; no re-review: results proven equal and the new test mutation-verified, diff checked by the architect. Closed carry-over 21. |
 | Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `graph-core-without-database` (01a), `public-interface` (01b), `no-import-cycles` (01c) | requirement approved 2026-12-27 (#72); 01a landed (#73); 01b landed (#74); 01c landed (#75); 01d and 01e to do, after `events-between-workers` | 01 | Five branches, 01a–01e. A small requirement for storing a partitioning follows it (carry-over 31). Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it. 01a: 0 FAIL. 01b: 1 FAIL (README), round 2; no re-review: prescribed, diff checked by the architect. 01c: 0 FAIL. |
-| Nodes on different workers exchange events (carry-overs 41–43) | `events-between-workers` | in progress | none: repair; owner, 2026-12-28: "Fix them now" | Decision 0004: the transports pack and unpack, not the Worker. Review: 1 FAIL (cancel), round 1, re-review follows. |
+| Nodes on different workers exchange events (carry-overs 41–43) | `events-between-workers` | landed with the PR that carries this line, for workers of one server; over several servers it waits for carry-over 46 | none: repair; owner, 2026-12-28: "Fix them now" | Decision 0004: the transports pack and unpack, not the Worker. Review: 1 FAIL (cancel), round 1, scoped re-review 0 FAIL. Two docstrings for the next branch that touches them: `worker.py` (CANCELED "past RESERVED") and `cluster.py` ("state/nodes/repid"). |
 
 ## Releases
 
@@ -79,7 +79,7 @@ skip on each; the project's `-q -q` prints no totals).
   publishes to PyPI.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32–40 and 44–51,
+- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32–40 and 44–53,
   and the open GitHub issues #20, #22 and #23, which are not in the backlog.
 - Your OK for one line in `CLAUDE.md` § Commands and a note in the run-tests
   skill: the command that runs the example's tests (requirement 02), which
