@@ -299,13 +299,6 @@ def wait_for(condition: Callable[[], bool], what: str, timeout: float = 30.0) ->
         time.sleep(0.01)
 
 
-INT32_FAULT = "Value out of range: 4294967295"
-
-
-class Int32Fault(AssertionError):
-    """A promise did not fit transport.proto's int32 num_events."""
-
-
 class Simulation:
     """
     Workers on one fake ZooKeeper. With ``transport="ipc"`` they are the
@@ -419,8 +412,6 @@ class Simulation:
 
         wait_for(ended, "the replication to end")
         replication = self.store.load(experiment.expid).replications[repid]
-        if INT32_FAULT in str([a.exc for a in replication.assignments.values()]):
-            raise Int32Fault(replication.assignments)
         assert replication.status == ExperimentStatus.FINISHED, replication.assignments
         self.wait_states(WorkerState.AVAILABLE, workers)
         return repid
@@ -451,21 +442,7 @@ def _take_received() -> list[Any]:
 # -----------------------------
 
 
-@pytest.mark.parametrize(
-    "transport",
-    [
-        "ipc",
-        pytest.param(
-            "grpc",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=Int32Fault,
-                reason="transport.proto holds num_events in an int32, and promises carry MAX_UINT32; "
-                "changing the wire format waits for the owner",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("transport", ["ipc", "grpc"])
 def test_nodes_on_different_workers_receive_what_nodes_in_one_partition_receive(
     project, transport, monkeypatch
 ):
@@ -615,11 +592,8 @@ def test_a_peer_may_still_send_to_a_cancelled_partition(project, transport, monk
     simulation = Simulation(project, n_workers=2, transport=transport)
     try:
         experiment = simulation.experiment(n_partitions=2)
-        # Over gRPC a replication cannot run yet (Int32Fault): cancel it in READY.
-        running = transport == "ipc"
-        repid = simulation.launch(experiment.expid, simulation.workers, start=running)
-        if running:
-            simulation.wait_states(WorkerState.ACTIVE, simulation.workers)
+        repid = simulation.launch(experiment.expid, simulation.workers)
+        simulation.wait_states(WorkerState.ACTIVE, simulation.workers)
         first, second = simulation.workers
 
         def cancel(partition: int, worker: Worker) -> None:  # what Client.cancel does, per partition

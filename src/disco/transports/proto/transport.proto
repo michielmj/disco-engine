@@ -21,7 +21,7 @@ message PromiseEnvelopeMsg {
   string target_simproc = 5;
   int64 seqnr           = 6;
   double epoch          = 7;
-  int32 num_events      = 8;
+  uint32 num_events     = 8;
 }
 
 message TransportAck {

@@ -13,7 +13,7 @@ This is where the work stands. Specs say *what* (`specs/`); this file says
 | Dependencies do their own work (decision 0002) | `dependency-fixes` | landed in `staging`, 2026-11-26: process change (#57), `dependency-fixes` (#59) | none (owner's direction, 2026-11-26) | `dependency-fixes`: 0 FAIL; the architect read the production diff and corrected two doc observations before landing. Closed carry-overs 15, 17, 18. Fill 418 → 45 ms (2,000 small frames); cycle check 113 s → 18 ms (100k chain); topology 0.83–1.24 → 0.63–0.72 s. |
 | The example model simulates a working supply chain | `example-model` | landed in `staging` (#71), 2026-12-23 | 02 | owner, 2026-12-23: "Let's do requirement 02 now." 2 FAIL, round 1; no re-review: results proven equal and the new test mutation-verified, diff checked by the architect. Closed carry-over 21. |
 | Restructuring: remove technical debt (carry-overs 1, 3, 6, 7) | `graph-core-without-database` (01a), `public-interface` (01b), `no-import-cycles` (01c) | requirement approved 2026-12-27 (#72); 01a landed (#73); 01b landed (#74); 01c landed (#75); 01d and 01e to do, after `events-between-workers` | 01 | Five branches, 01a–01e. A small requirement for storing a partitioning follows it (carry-over 31). Owner, 2026-11-25: "The goal is removal of technical debt as a first step towards a first stable release." mypy strict (2) follows it. 01a: 0 FAIL. 01b: 1 FAIL (README), round 2; no re-review: prescribed, diff checked by the architect. 01c: 0 FAIL. |
-| Nodes on different workers exchange events (carry-overs 41–43) | `events-between-workers` | landed with the PR that carries this line, for workers of one server; over several servers it waits for carry-over 46 | none: repair; owner, 2026-12-28: "Fix them now" | Decision 0004: the transports pack and unpack, not the Worker. Review: 1 FAIL (cancel), round 1, scoped re-review 0 FAIL. Two docstrings for the next branch that touches them: `worker.py` (CANCELED "past RESERVED") and `cluster.py` ("state/nodes/repid"). |
+| Nodes on different workers exchange events (carry-overs 41–43) | `events-between-workers` | landed (#76), for workers of one server; over several servers: `promises-over-grpc`, landed with the PR that carries this line | none: repair; owner, 2026-12-28: "Fix them now" | Decision 0004: the transports pack and unpack, not the Worker. Review: 1 FAIL (cancel), round 1, scoped re-review 0 FAIL. `promises-over-grpc`: owner, 2026-12-28: "Change it to uint32"; review 0 FAIL; round 1 (versions, documents), no re-review: prescribed, diff checked by the architect. |
 
 ## Releases
 
@@ -61,15 +61,18 @@ skip on each; the project's `-q -q` prints no totals).
   `py314-deps`, `scaffold-adoption` and `scaffold-lint-layering` (owner,
   2026-11-25: "delete the branches"). All four are in `main`; the cloud
   session's GitHub proxy refuses ref deletion, so do it on GitHub.
-- Release v0.0.8: the architect advises holding it until
-  `events-between-workers` has landed: a run whose nodes exchange events
-  between workers fails in 0.0.6, 0.0.7 and `ea2f766`.
-- Carry-over 46: may `num_events` in `transport.proto` become `uint32`? Without
-  it a replication over two servers fails.
+- Release v0.0.8: the architect advises not to tag `ea2f766`, but a later
+  commit of `staging`: a run whose nodes exchange events between workers fails
+  in 0.0.6, 0.0.7 and `ea2f766`. It advises fixing 47 and 53 first.
 - `CLAUDE.md`, Invariants: "a payload is serialized exactly once, in
   `NodeRuntime`; transports never serialize again (Ch 6)" contradicts decision
   0004. Proposed: "event data is packed and unpacked by the transports, once
   each, and never by the Worker (Ch 6, decision 0004)". Your OK is needed.
+- `.claude/rules/transport.md` calls `SendPromise` unary in two places; it is
+  client-streaming. The implementer left the rule file alone; your OK is
+  needed. The text is in the Surfaced decisions of `9dcd399`.
+- Carry-over 54: add `--pyi_out=src` to the stub command in `CLAUDE.md`. Your
+  OK is needed.
 - One sentence in `CLAUDE.md` and in `.claude/rules/graph.md` is wrong: it says
   SQLAlchemy is in `graph.db` and `graph.extract` only, while `graph/schema.py`
   and `graph/labels.py` use it too. Proposed: "nothing `graph.core` imports,
@@ -79,7 +82,7 @@ skip on each; the project's `-q -q` prints no totals).
   publishes to PyPI.
 - Mask cleanup on PostgreSQL: `graph_vertex_masks.updated_at` must keep
   naive UTC there too (tested on SQLite only).
-- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32–40 and 44–53,
+- Prioritise carry-overs 16, 19, 20, 22–25, 27, 32–40, 44, 45 and 47–55,
   and the open GitHub issues #20, #22 and #23, which are not in the backlog.
 - Your OK for one line in `CLAUDE.md` § Commands and a note in the run-tests
   skill: the command that runs the example's tests (requirement 02), which

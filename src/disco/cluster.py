@@ -115,7 +115,7 @@ class Cluster:
         """
         Children of REGISTERED_WORKERS changed:
         - Remove workers that disappeared.
-        - Add new workers and start watching their state/nodes/repid.
+        - Add new workers and start watching their state and nodes.
         """
         with self._lock:
             current = set(self._worker_state.keys())

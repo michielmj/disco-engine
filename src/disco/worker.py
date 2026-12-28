@@ -127,7 +127,7 @@ class Worker:
         * set ExperimentStatus.PAUSED
         * runner stepping stops (but messages may still be drained)
     - Desired TERMINATED:
-        * set ExperimentStatus.CANCELED (when appropriate, i.e. past RESERVED)
+        * set ExperimentStatus.CANCELED (if the cancel names its replication, or the partition was started)
         * teardown + AVAILABLE
 
     "Fail partition vs break worker" rule of thumb

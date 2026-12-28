@@ -5,7 +5,7 @@ import warnings
 
 from disco.transports.proto import transport_pb2 as disco_dot_transports_dot_proto_dot_transport__pb2
 
-GRPC_GENERATED_VERSION = '1.78.1'
+GRPC_GENERATED_VERSION = '1.86.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -25,7 +25,7 @@ if _version_not_supported:
     )
 
 
-class DiscoTransportStub(object):
+class DiscoTransportStub:
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -46,7 +46,7 @@ class DiscoTransportStub(object):
                 _registered_method=True)
 
 
-class DiscoTransportServicer(object):
+class DiscoTransportServicer:
     """Missing associated documentation comment in .proto file."""
 
     def SendEvents(self, request_iterator, context):
@@ -84,7 +84,7 @@ def add_DiscoTransportServicer_to_server(servicer, server):
 
 
  # This class is part of an EXPERIMENTAL API.
-class DiscoTransport(object):
+class DiscoTransport:
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
