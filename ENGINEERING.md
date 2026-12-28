@@ -1286,6 +1286,9 @@ over gRPC, using the `DiscoTransport` service defined in
 The protobuf messages now also carry `repid` explicitly, so that gRPC ingress
 can reconstruct full envelopes and IPC messages without external context.
 
+All servers of a cluster run the same disco version. `num_events` can be as
+large as `MAX_UINT32`, and a version that declares it `int32` reads that as -1.
+
 ```proto
 message EventEnvelopeMsg {
   string repid          = 1;
@@ -1302,7 +1305,7 @@ message PromiseEnvelopeMsg {
   string target_simproc = 3;
   int64 seqnr           = 4;
   double epoch          = 5;
-  int32 num_events      = 6;
+  uint32 num_events     = 6;
 }
 
 message TransportAck {
