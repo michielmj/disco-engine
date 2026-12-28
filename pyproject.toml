@@ -66,6 +66,10 @@ build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/disco"]
 
 [tool.uv]
+# pyarrow comes in through disco-data-logger and is held in uv.lock only (carry-over 56):
+# pyarrow 27 writes Parquet with V2 data pages by default, which changes the file that
+# DataLogger.to_parquet writes. This does not limit what a user's installation takes.
+constraint-dependencies = ["pyarrow<27"]
 # uv rebuilds the native core only when one of these changes. A native source
 # that is not listed here is not rebuilt, and the tests then run against a
 # stale build without saying so.
