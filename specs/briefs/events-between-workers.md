@@ -149,3 +149,89 @@ same ZooKeeper.
 - The branch is pushed, with a Surfaced decisions commit whose Evidence lines
   give the test counts, each mutation and its result, the measurements, and
   what using it showed.
+
+## Round 1 (2026-12-28): cancelling a run, and addresses that cannot mix
+
+The review of `65e18f9` found 1 FAIL. A re-review of this round follows,
+because items 1 and 2 are described, not prescribed. The int32 fault
+(carry-over 46) is with the owner and not part of this round.
+
+1. **Cancelling a replication on several workers** (described).
+
+   <finding>
+   `_apply_desired_locked` (TERMINATED) with `_withdraw_nodes_locked`:
+   cancelling a running replication whose nodes are on two workers often
+   leaves one worker BROKEN and the replication FAILED instead of CANCELED.
+   The first worker to apply TERMINATED publishes `nodes=[]`. A peer in the
+   middle of `next(runner)` then gets "No transport available", fails its
+   partition and becomes AVAILABLE. Its own pending TERMINATED then raises
+   "Cannot terminate from AVAILABLE", which makes it BROKEN. 5 of 10 runs;
+   with the withdrawal removed 10 of 10 ended AVAILABLE and CANCELED. Over
+   gRPC the terminated worker refuses the call, which fails the sender in the
+   same way (from reading).
+   </finding>
+
+   <finding>
+   TERMINATED, PAUSED and ACTIVE ignore the instruction's `repid`. Cancelling
+   a replication of which one partition has already FINISHED makes that worker
+   BROKEN, or terminates the other replication it has taken since (from
+   reading).
+   </finding>
+
+   What must be true, over IPC and gRPC:
+   - `Client.cancel` of a running replication ends every partition that had not
+     finished as `CANCELED`, and every worker is `AVAILABLE` and takes a next
+     run. A message for a terminated partition is dropped, as for a finished
+     one: nobody needs it, because the whole replication is cancelled. A
+     *failed* partition keeps refusing messages, as now.
+   - An instruction that names a replication the worker is not running changes
+     nothing: it is logged, and the worker neither breaks nor stops another
+     run. The same holds for `pause` and `resume`. The Orchestrator's own
+     instructions name no replication; they keep their strict checks.
+
+   The reviewer's reproduction is
+   `/private/tmp/claude-501/s/153074256983/scratchpad/tests/test_scratch_cancel.py`.
+   A fixed test does not depend on luck: make a peer send after the first
+   worker has terminated.
+
+2. **The nodes and the replication they belong to** (described).
+
+   <finding>
+   `Cluster._watch_worker_nodes` can lose a kept address for good. `repid` and
+   `nodes` are separate keys. If a worker's `nodes` are read before its
+   `repid` after it moved from r1 to r2, its r2 nodes overwrite its r1 entry.
+   A new `repid` with stale `nodes` could also let the start barrier pass on an
+   old address. A reconnect gives no fixed order.
+   </finding>
+
+   Make the wrong combination impossible instead of unlikely: whoever reads a
+   worker's nodes reads, in the same value, the replication they belong to.
+   The stored state may change shape for it (an upgrade starts with an empty
+   ZooKeeper, requirement 01 rule 4); say so in Ch 4. Watches need no order
+   then, so the comment and the order that relied on it go.
+
+3. **`_ended` grows for ever** (prescribed). It holds about 33 KB per
+   replication for 1,000 nodes, so some 330 MB per worker after 10,000
+   replications. The replications of one experiment put the same nodes on a
+   worker: keep one `frozenset` and reuse it when it is equal. No test.
+
+4. **Small** (prescribed):
+   - The gRPC `xfail` also accepts any other fault: check for the int32
+     message, so that a second gRPC fault shows.
+   - The main test asserts that events crossed between the workers, for
+     example that both ingress sides received some.
+   - `test_late_events_...` discards what was received without asserting on
+     it: assert it, or leave that part out.
+   - The comment in `_runner_loop` mentions shared memory: say "resources".
+   - `ENGINEERING.md` 4.2 refers to 5.10 for late messages; it is 5.9.
+   - Add a carry-over: a worker that goes BROKEN, or is stopped while ACTIVE,
+     leaves large events in its queue, whose shared memory stays until the
+     server stops.
+
+**Done when** items 1 and 2 are pinned by tests shown failing with the rule
+broken, the checks pass, and somebody has used it with separate processes and
+a real ZooKeeper: start the example's replication on two workers of one
+server with a long duration, cancel it with `Client.cancel` while it runs,
+ten times in a row, then run one to `FINISHED` on the same workers. Do the
+same for `pause` followed by `resume`. Give fresh Evidence lines on the fixed
+head; measure the data path again only if you change it.
